@@ -55,7 +55,7 @@ export function Th({
   children?: ReactNode;
   className?: string;
   align?: "left" | "right" | "center";
-  /** Direção da ordenação quando a coluna é ordenável (ver ui/Ordenacao). */
+  /** Direção da ordenação, para quem monta o `<th>` à mão (as listas usam `padrao/CabecalhoOrdenavel`). */
   ariaSort?: "ascending" | "descending" | "none";
   /** Desliga o grude — para tabela dentro de diálogo, que rola por conta própria. */
   grudado?: boolean;
