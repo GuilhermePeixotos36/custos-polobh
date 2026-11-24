@@ -14,7 +14,14 @@ import { ManutencaoDevCard } from "@/components/ManutencaoDevCard";
 import { PageShell } from "@/components/layout/AppLayout";
 import { BarraConfiguracoes, useSecaoConfig } from "@/components/layout/BarraSecao";
 import { NAV_CONFIG } from "@/components/layout/nav";
-import { Card, CardTitle, Toggle, Badge, Field, Input, Textarea, TelefoneInput, Select, Button, Table, THead, Th, Tr, Td, EmptyState } from "@/components/ui";
+import { Card, CardTitle, Toggle, Badge, Field, Input, Textarea, TelefoneInput, Select, Button, Table, Tr, Td, EmptyState, type Tom } from "@/components/ui";
+import { Search } from "lucide-react";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { CabecalhoDeColuna, useFiltrosDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { useOrdenacao } from "@/components/padrao/CabecalhoOrdenavel";
+import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
+import { diaDoCarimbo, filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
 import { IcPlus } from "@/components/icons";
 import { useAuth } from "@/store/auth";
 import { useEmpresas } from "@/store/empresas";
@@ -26,7 +33,7 @@ import { gravarResponsavelFeriados, lerFeriados, lerResponsavelFeriados, salvarF
 import { idAncoraPendencia } from "@/lib/destaque";
 import { feriadosVazios, responsavelPadraoDosFeriados, type Feriado } from "@/domain/feriados";
 import { toast } from "@/store/toast";
-import { cx } from "@/lib/format";
+import { cx, dataBR } from "@/lib/format";
 import {
   CONFIG_BACKUP_PADRAO,
   OPCOES_FREQUENCIA,
@@ -39,7 +46,7 @@ import {
   type Frequencia,
 } from "@/domain/backup";
 import { baixarArquivoBase64 } from "@/lib/backup/baixar";
-import type { Usuario } from "@/data/types";
+import type { RegistroBackup, Usuario } from "@/data/types";
 
 type AbaConfig = "geral" | "checklist" | "contratos" | "backup" | "ia";
 
@@ -685,44 +692,123 @@ function BackupCard() {
         </div>
       </Card>
 
-      <Card>
-        <CardTitle hint="Toda cópia que saiu do servidor fica registrada aqui.">Histórico</CardTitle>
+      {/* Sem o recuo do cartão: a barra e a tabela vão de borda a borda, como nas outras listas. */}
+      <Card padded={false}>
+        <div className="px-5 pt-5 md:px-6 md:pt-6">
+          <CardTitle hint="Toda cópia que saiu do servidor fica registrada aqui.">Histórico</CardTitle>
+        </div>
         {historico.loading && !historico.data ? (
-          <EsqueletoTabela colunas={["Quando", "Origem", "Destino", "Tamanho", "Situação"]} linhas={3} rotulo="Carregando o histórico de back-up…" />
+          <EsqueletoTabela colunas={COLUNAS_BACKUP.map((c) => c.rotulo)} linhas={3} rotulo="Carregando o histórico de back-up…" />
         ) : !historico.data?.length ? (
-          <EmptyState title="Nenhum back-up ainda" hint="Assim que o primeiro for gerado, ele aparece aqui." />
+          <div className="px-5 pb-5 md:px-6 md:pb-6">
+            <EmptyState title="Nenhum back-up ainda" hint="Assim que o primeiro for gerado, ele aparece aqui." />
+          </div>
         ) : (
-          <Table>
-            <THead>
-              <Th>Quando</Th>
-              <Th>Origem</Th>
-              <Th>Destino</Th>
-              <Th>Tamanho</Th>
-              <Th>Situação</Th>
-            </THead>
-            <tbody>
-              {historico.data.map((b) => (
-                <Tr key={b.id}>
-                  <Td>
-                    {new Date(b.criadoEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
-                    <span className="block text-2xs text-ink-2">{b.arquivo}</span>
-                  </Td>
-                  <Td>{b.origem === "manual" ? "Pedido na tela" : "Automático"}</Td>
-                  <Td>{b.destinos.length ? b.destinos.join(", ") : "—"}</Td>
-                  <Td>{formatarTamanho(b.tamanhoBytes)}</Td>
-                  <Td>
-                    <Badge tom={b.status === "concluido" ? "success" : b.status === "parcial" ? "warning" : "danger"}>
-                      {b.status === "concluido" ? "Concluído" : b.status === "parcial" ? "Com ressalva" : "Falhou"}
-                    </Badge>
-                    {b.erro && <span className="block text-2xs text-ink-2">{b.erro}</span>}
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
+          <HistoricoDeBackup registros={historico.data} />
         )}
       </Card>
     </div>
+  );
+}
+
+/* ---------------------------- histórico de back-up ---------------------------- */
+
+const ROTULO_SITUACAO_BACKUP: Record<RegistroBackup["status"], string> = {
+  concluido: "Concluído",
+  parcial: "Com ressalva",
+  erro: "Falhou",
+};
+const TOM_SITUACAO_BACKUP: Record<RegistroBackup["status"], Tom> = {
+  concluido: "success",
+  parcial: "warning",
+  erro: "danger",
+};
+const origemDoBackup = (b: RegistroBackup) => (b.origem === "manual" ? "Pedido na tela" : "Automático");
+
+/**
+ * Tamanho é um número de bytes diferente em cada cópia: só ordena — no funil seria uma lista de
+ * valores únicos, que não separa nada.
+ */
+const COLUNAS_BACKUP: ColunaDeLista[] = [
+  { rotulo: "Quando", chave: "quando", tipo: "data", classe: "whitespace-nowrap", formatarFiltro: (v) => dataBR(v) },
+  { rotulo: "Origem", chave: "origem", tipo: "texto" },
+  { rotulo: "Destino", chave: "destino", tipo: "texto" },
+  { rotulo: "Tamanho", chave: "tamanho", tipo: "numero" },
+  { rotulo: "Situação", chave: "situacao", tipo: "texto" },
+];
+const ORDEM_BACKUP: Record<string, (b: RegistroBackup) => ValorOrdenavel> = {
+  quando: (b) => b.criadoEm,
+  origem: origemDoBackup,
+  destino: (b) => b.destinos.join(", "),
+  tamanho: (b) => b.tamanhoBytes,
+  situacao: (b) => ROTULO_SITUACAO_BACKUP[b.status],
+};
+const FILTRO_BACKUP: ExtratoresDeFiltro<RegistroBackup> = {
+  quando: (b) => diaDoCarimbo(b.criadoEm),
+  origem: origemDoBackup,
+  // Um back-up vai para mais de um lugar: cada destino entra no funil por si.
+  destino: (b) => b.destinos,
+  situacao: (b) => ROTULO_SITUACAO_BACKUP[b.status],
+};
+const desempateBackup = (a: RegistroBackup, b: RegistroBackup) => b.criadoEm.localeCompare(a.criadoEm) || a.id.localeCompare(b.id);
+
+/**
+ * O histórico de back-up no padrão de listas (24/11/2026, "tem que ter em todas as listas"):
+ * ordenar + funil por coluna, a contagem e o "Limpar filtros (N)". Sem busca: são as 20 cópias
+ * mais recentes, e o funil de Situação já responde "alguma falhou?".
+ */
+function HistoricoDeBackup({ registros }: { registros: RegistroBackup[] }) {
+  const filtrosColuna = useFiltrosDeColuna();
+  // Registro datado: a cópia mais recente primeiro, como a consulta já devolve.
+  const { ordem, ordenarPor } = useOrdenacao({ chave: "quando", sentido: "desc" });
+  const lista = ordenarPorColuna(filtrarPorColunas(registros, filtrosColuna.filtros, FILTRO_BACKUP), COLUNAS_BACKUP, ordem, ORDEM_BACKUP, desempateBackup);
+  return (
+    <>
+      <BarraFiltros
+        contagem={`${lista.length} back-up(s)`}
+        filtrosDeColuna={filtrosColuna.ativos}
+        onLimpar={filtrosColuna.limpar}
+        className="border-b border-border-soft"
+      />
+      {lista.length === 0 ? (
+        <EstadoVazio
+          semCartao
+          icone={Search}
+          titulo="Nenhum back-up encontrado."
+          descricao="Nenhum back-up com esses filtros."
+          acao={<Button variant="secondary" onClick={filtrosColuna.limpar}>Limpar filtros</Button>}
+        />
+      ) : (
+        <Table>
+          <CabecalhoDeColuna
+            colunas={COLUNAS_BACKUP}
+            ordem={ordem}
+            onOrdenar={ordenarPor}
+            itens={registros}
+            valoresFiltro={FILTRO_BACKUP}
+            filtros={filtrosColuna.filtros}
+            onFiltros={filtrosColuna.setFiltros}
+          />
+          <tbody>
+            {lista.map((b) => (
+              <Tr key={b.id}>
+                <Td>
+                  {new Date(b.criadoEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+                  <span className="block text-2xs text-ink-2">{b.arquivo}</span>
+                </Td>
+                <Td>{origemDoBackup(b)}</Td>
+                <Td>{b.destinos.length ? b.destinos.join(", ") : "—"}</Td>
+                <Td>{formatarTamanho(b.tamanhoBytes)}</Td>
+                <Td>
+                  <Badge tom={TOM_SITUACAO_BACKUP[b.status]}>{ROTULO_SITUACAO_BACKUP[b.status]}</Badge>
+                  {b.erro && <span className="block text-2xs text-ink-2">{b.erro}</span>}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </>
   );
 }
 
