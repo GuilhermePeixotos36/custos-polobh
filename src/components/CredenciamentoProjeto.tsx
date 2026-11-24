@@ -20,12 +20,24 @@
  * moldura da aba. Agora são seções separadas por um fio, e o formulário e o prazo
  * (as duas coisas que se ajustam UMA vez para o evento inteiro) ficam lado a lado
  * numa seção só, "Configuração do envio".
+ *
+ * A FILA no padrão de listas (24/11/2026, "tem que ter em todas as listas"): ordenar + funil em
+ * cada coluna, busca e "Limpar filtros (N)" na barra. É o funil de Situação que responde "quem
+ * ainda falta?" — marcar só "Aguardando". Os credenciamentos recebidos não são tabela (um bloco
+ * por fornecedor, com a equipe e os veículos escritos) e ficam como estão.
  */
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
+import { Search } from "lucide-react";
 import {
-  Button, Input, Table, THead, Th, Tr, Td, EmptyState, Badge,
+  Button, Input, Table, Tr, Td, EmptyState, Badge,
 } from "@/components/ui";
 import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { CabecalhoDeColuna, useFiltrosDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { useOrdenacao } from "@/components/padrao/CabecalhoOrdenavel";
+import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
+import { filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
 import { IcLink, IcCheck, IcDownload } from "@/components/icons";
 import { repo } from "@/data";
 import { CAMPOS_CREDENCIAMENTO, camposDoCredenciamento, type CampoCredenciamento } from "@/domain/credenciamentoCampos";
@@ -43,6 +55,29 @@ import {
 } from "@/domain/credenciamento";
 import type { CredenciamentoResposta, Ec, Os } from "@/data/types";
 
+/** A situação como a célula escreve — é o valor que o funil oferece e que ordena. */
+function situacaoNaFila(f: NaFila): "Respondido" | "Salve a OS" | "Aguardando" {
+  return f.respondeu ? "Respondido" : !f.link ? "Salve a OS" : "Aguardando";
+}
+
+const COLUNAS_FILA: ColunaDeLista[] = [
+  { rotulo: "Fornecedor", chave: "fornecedor", tipo: "texto" },
+  { rotulo: "OS", chave: "os", tipo: "natural" },
+  { rotulo: "Prazo", chave: "prazo", tipo: "data", classe: "whitespace-nowrap", formatarFiltro: (v) => dataBR(v) },
+  { rotulo: "Situação", chave: "situacao", tipo: "texto" },
+  { rotulo: "Ações", classe: "text-right", conteudo: <span className="sr-only">Ações</span> },
+];
+const VALORES_FILA: Record<string, (f: NaFila) => ValorOrdenavel> = {
+  fornecedor: (f) => f.fornecedor,
+  os: (f) => f.os.numero,
+  prazo: (f) => f.os.credenciamento?.prazoLimite,
+  situacao: situacaoNaFila,
+};
+const FILTROS_FILA: ExtratoresDeFiltro<NaFila> = VALORES_FILA;
+/** Desempate estável: fornecedor (a ordem da fila), depois a OS. */
+const desempateFila = (a: NaFila, b: NaFila) =>
+  a.fornecedor.localeCompare(b.fornecedor, "pt-BR") || a.os.id.localeCompare(b.os.id);
+
 export function CredenciamentoProjeto({ oss, ecs }: { oss: Os[]; ecs: Ec[] }) {
   const [copiado, setCopiado] = useState("");
   const [prazoLote, setPrazoLote] = useState("");
@@ -50,6 +85,23 @@ export function CredenciamentoProjeto({ oss, ecs }: { oss: Os[]; ecs: Ec[] }) {
   const { data: responderam } = useAsync(() => repo.oss.osComCredenciamento(), []);
 
   const fila = useMemo(() => filaDeCredenciamento(oss, ecs, responderam ?? []), [oss, ecs, responderam]);
+
+  // A fila na tela: busca, funis e ordem. A planilha e a configuração do envio continuam lendo a
+  // fila INTEIRA (`fila`) — filtrar a tela não pode mudar o que vai para a portaria.
+  const [busca, setBusca] = useState("");
+  const buscaAdiada = useDeferredValue(busca);
+  const filtrosColuna = useFiltrosDeColuna();
+  // A ordem que a fila já tinha: fornecedor A→Z.
+  const { ordem, ordenarPor } = useOrdenacao({ chave: "fornecedor", sentido: "asc" });
+  const baseFila = useMemo(() => {
+    const q = buscaAdiada.trim().toLocaleLowerCase("pt-BR");
+    return q ? fila.filter((f) => `${f.fornecedor} ${f.os.numero}`.toLocaleLowerCase("pt-BR").includes(q)) : fila;
+  }, [fila, buscaAdiada]);
+  const filaVisivel = ordenarPorColuna(filtrarPorColunas(baseFila, filtrosColuna.filtros, FILTROS_FILA), COLUNAS_FILA, ordem, VALORES_FILA, desempateFila);
+  function limparTudo() {
+    setBusca("");
+    filtrosColuna.limpar();
+  }
 
   /**
    * As respostas de todos de uma vez, e não uma consulta por bloco na tela: a
@@ -119,62 +171,84 @@ export function CredenciamentoProjeto({ oss, ecs }: { oss: Os[]; ecs: Ec[] }) {
         }
       >
 
-        <Table>
-          <THead>
-            <Th>Fornecedor</Th>
-            <Th>OS</Th>
-            <Th>Prazo</Th>
-            <Th>Situação</Th>
-            <Th align="right">Ações</Th>
-          </THead>
-          <tbody>
-            {fila.map((f) => (
-              // O `id` é o endereço da linha para o navegador de pendências: o
-              // credenciamento sem resposta é cobrado NESTA tela (é daqui que se
-              // reenvia o link), e a pílula precisa achar o fornecedor exato.
-              <Tr key={f.os.id} id={idAncoraPendencia(f.os.id)}>
-                <Td className="font-bold text-ink">{f.fornecedor}</Td>
-                <Td className="text-xs text-ink-2">{f.os.numero}</Td>
-                <Td className="text-xs">{dataBR(f.os.credenciamento?.prazoLimite) || "—"}</Td>
-                <Td>
-                  {f.respondeu ? (
-                    <Badge tom="success">Respondido</Badge>
-                  ) : !f.link ? (
-                    <Badge tom="neutral">Salve a OS</Badge>
-                  ) : (
-                    <Badge tom="warning">Aguardando</Badge>
-                  )}
-                </Td>
-                <Td align="right">
-                  <div className="inline-flex gap-1.5 whitespace-nowrap">
-                    <Button
-                      variant="text"
-                      size="sm"
-                      title={f.link ? "Copiar o link deste fornecedor" : "A OS ainda não foi salva"}
-                      aria-label={`Copiar link de ${f.fornecedor}`}
-                      disabled={!f.link}
-                      icon={copiado === f.os.id ? <IcCheck width={15} height={15} /> : <IcLink width={15} height={15} />}
-                      onClick={() => {
-                        navigator.clipboard?.writeText(f.link);
-                        setCopiado(f.os.id);
-                        setTimeout(() => setCopiado(""), 1800);
-                      }}
-                    />
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!f.link || !f.whatsapp}
-                      title={f.whatsapp ? "Abre o WhatsApp com o texto padrão e o link" : "Fornecedor sem telefone cadastrado"}
-                      onClick={() => abrirWhatsApp(f)}
-                    >
-                      WhatsApp
-                    </Button>
-                  </div>
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
+        <BarraFiltros
+          busca={busca}
+          onBusca={setBusca}
+          placeholderBusca="Fornecedor ou OS"
+          rotuloBusca="Buscar fornecedor ou OS"
+          contagem={`${filaVisivel.length} fornecedor(es)`}
+          filtrosDeColuna={filtrosColuna.ativos}
+          onLimpar={filtrosColuna.limpar}
+          className="border-b border-border-soft movel:[&_input]:h-10"
+        />
+        {filaVisivel.length === 0 ? (
+          <EstadoVazio
+            semCartao
+            icone={Search}
+            titulo="Nenhum fornecedor encontrado."
+            descricao="Nenhum fornecedor com esses filtros ou essa busca."
+            acao={<Button variant="secondary" onClick={limparTudo}>Limpar filtros</Button>}
+          />
+        ) : (
+          <Table>
+            <CabecalhoDeColuna
+              colunas={COLUNAS_FILA}
+              ordem={ordem}
+              onOrdenar={ordenarPor}
+              itens={baseFila}
+              valoresFiltro={FILTROS_FILA}
+              filtros={filtrosColuna.filtros}
+              onFiltros={filtrosColuna.setFiltros}
+            />
+            <tbody>
+              {filaVisivel.map((f) => (
+                // O `id` é o endereço da linha para o navegador de pendências: o
+                // credenciamento sem resposta é cobrado NESTA tela (é daqui que se
+                // reenvia o link), e a pílula precisa achar o fornecedor exato.
+                <Tr key={f.os.id} id={idAncoraPendencia(f.os.id)}>
+                  <Td className="font-bold text-ink">{f.fornecedor}</Td>
+                  <Td className="text-xs text-ink-2">{f.os.numero}</Td>
+                  <Td className="text-xs">{dataBR(f.os.credenciamento?.prazoLimite) || "—"}</Td>
+                  <Td>
+                    {f.respondeu ? (
+                      <Badge tom="success">Respondido</Badge>
+                    ) : !f.link ? (
+                      <Badge tom="neutral">Salve a OS</Badge>
+                    ) : (
+                      <Badge tom="warning">Aguardando</Badge>
+                    )}
+                  </Td>
+                  <Td align="right">
+                    <div className="inline-flex gap-1.5 whitespace-nowrap">
+                      <Button
+                        variant="text"
+                        size="sm"
+                        title={f.link ? "Copiar o link deste fornecedor" : "A OS ainda não foi salva"}
+                        aria-label={`Copiar link de ${f.fornecedor}`}
+                        disabled={!f.link}
+                        icon={copiado === f.os.id ? <IcCheck width={15} height={15} /> : <IcLink width={15} height={15} />}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(f.link);
+                          setCopiado(f.os.id);
+                          setTimeout(() => setCopiado(""), 1800);
+                        }}
+                      />
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!f.link || !f.whatsapp}
+                        title={f.whatsapp ? "Abre o WhatsApp com o texto padrão e o link" : "Fornecedor sem telefone cadastrado"}
+                        onClick={() => abrirWhatsApp(f)}
+                      >
+                        WhatsApp
+                      </Button>
+                    </div>
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
       </SecaoPainel>
 
       <SecaoPainel
