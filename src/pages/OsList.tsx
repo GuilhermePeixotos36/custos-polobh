@@ -125,8 +125,8 @@ export function OsList() {
   return (
     <PageShell title="Ordens de Serviço" subtitle="OSs geradas a partir das estimativas, consolidadas por fornecedor.">
       <Card padded={false}>
-        {/* Barra de filtros do padrão (24/11/2026): situação em pílulas, contagem e busca; os
-            filtros de coluna somam no contador do botão "Filtros". */}
+        {/* Barra de filtros do padrão (24/11/2026): situação em pílulas, contagem e busca; sem
+            botão "Filtros" — o funil de cada coluna filtra, e a barra mostra "Limpar filtros (N)". */}
         <BarraFiltros
           busca={busca}
           onBusca={setBusca}

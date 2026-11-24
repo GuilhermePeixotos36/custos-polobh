@@ -160,8 +160,9 @@ export function Projetos() {
     >
       <Card padded={false}>
         {/* Barra de filtros do padrão (24/11/2026): pílulas de situação à vista, contagem e
-            busca à direita; os filtros de coluna (o funil de cada cabeçalho) somam no contador do
-            botão "Filtros". O `data-tour` continua no mesmo bloco, para o tour achar os filtros. */}
+            busca à direita; sem botão "Filtros" — o filtro mora no funil de cada cabeçalho, e a
+            barra só mostra o "Limpar filtros (N)" quando há algum ligado. O `data-tour` continua
+            no mesmo bloco, para o tour achar os filtros. */}
         <div data-tour="projetos-filtros" className="border-b border-border-soft">
           <BarraFiltros
             busca={busca}

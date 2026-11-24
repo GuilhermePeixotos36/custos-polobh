@@ -1,6 +1,6 @@
 /**
- * Sub-aba Usuários (padrão de Acessos LSPRO): barra "Filtros" (Grupo e Status) com contador e a
- * busca à direita; a lista com olho · lápis · ativar/inativar, nessa ordem; e os popups. A regra
+ * Sub-aba Usuários (padrão de Acessos LSPRO): barra com a contagem e a busca à direita (Grupo e
+ * Status filtram pelo funil da própria coluna, 24/11/2026); a lista com olho · lápis · ativar/inativar, nessa ordem; e os popups. A regra
  * de cada botão vem de `acoesDaLinha` — a tela só desenha o que ela devolve. Não existe excluir.
  *
  * Adaptação Pólobh: sem "Origem" (não há lista de colaboradores de outro app); no lugar dela a
@@ -9,7 +9,6 @@
 import { useMemo, useState } from "react";
 import { Eye, Pencil, Power, PowerOff, Search, Users } from "lucide-react";
 import { BarraFiltros } from "@/components/padrao/BarraFiltros";
-import { filterControlClass } from "@/components/padrao/FilterPills";
 import { EstadoVazio } from "@/components/padrao/EstadoVazio";
 import { AvatarUsuario } from "@/components/padrao/AvatarUsuario";
 import { Button, Table, Tr, Td } from "@/components/ui";
@@ -24,7 +23,7 @@ import { DetalhesUsuario } from "./DetalhesUsuario";
 import { AtivarComGrupo } from "./AtivarComGrupo";
 import { definirAcessoDoUsuario, type GrupoAcesso, type UsuarioDoAcesso } from "@/lib/acessos/acessosStore";
 import {
-  FILTROS_VAZIOS, ROTULO_STATUS, acoesDaLinha, filtrarUsuarios, filtrosAtivosDeUsuarios, gruposEscolheveis, motivoDeEdicaoTravada,
+  FILTROS_VAZIOS, ROTULO_STATUS, acoesDaLinha, filtrarUsuarios, gruposEscolheveis, motivoDeEdicaoTravada,
   type FiltrosDeUsuarios,
 } from "@/lib/acessos/usuarios";
 import { confirmar } from "@/store/confirm";
@@ -71,7 +70,7 @@ export function AbaUsuarios({ usuarios, grupos, concediveis, euId, euSouAdminist
   // Cadastro: nome A→Z (a mesma ordem que `filtrarUsuarios` já devolve).
   const { ordem, ordenarPor } = useOrdenacao({ chave: "nome", sentido: "asc" });
   const grupoDe = useMemo(() => new Map(grupos.map((g) => [g.id, g])), [grupos]);
-  /** Depois da busca e do painel: é daqui que o funil de cada coluna tira os valores. */
+  /** Depois da busca: é daqui que o funil de cada coluna tira os valores. */
   const base = useMemo(() => filtrarUsuarios(usuarios, filtros), [usuarios, filtros]);
   const valoresOrdem: Record<string, (u: UsuarioDoAcesso) => ValorOrdenavel> = {
     nome: (u) => u.nome || u.email,
@@ -144,32 +143,21 @@ export function AbaUsuarios({ usuarios, grupos, concediveis, euId, euSouAdminist
     }
   }
 
-  const ativos = filtrosAtivosDeUsuarios(filtros);
-
   return (
     <>
+      {/* Sem botão "Filtros" (24/11/2026): Grupo e Status, que eram selects do painel, já são
+          colunas — filtram pelo funil do cabeçalho, como as outras. Ficam a contagem, o
+          "Limpar filtros (N)" quando há funil ligado e a busca. */}
       <BarraFiltros
         busca={filtros.busca}
         onBusca={(busca) => setFiltros({ ...filtros, busca })}
         placeholderBusca="Nome, e-mail ou cargo"
         rotuloBusca="Buscar usuário"
-        ativos={ativos}
-        onLimpar={() => { setFiltros({ ...FILTROS_VAZIOS, busca: filtros.busca }); filtrosColuna.limpar(); }}
+        onLimpar={filtrosColuna.limpar}
         filtrosDeColuna={filtrosColuna.ativos}
         contagem={`${lista.length} usuário(s)`}
         className="border-b border-border"
-      >
-        <select aria-label="Grupo" value={filtros.grupoId} onChange={(e) => setFiltros({ ...filtros, grupoId: e.target.value })} className={filterControlClass}>
-          <option value="">Todos os grupos</option>
-          {grupos.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
-        </select>
-        <select aria-label="Status" value={filtros.status} onChange={(e) => setFiltros({ ...filtros, status: e.target.value as FiltrosDeUsuarios["status"] })} className={filterControlClass}>
-          <option value="">Todos os status</option>
-          <option value="ativo">Ativo</option>
-          <option value="pendente">Pendente</option>
-          <option value="inativo">Inativo</option>
-        </select>
-      </BarraFiltros>
+      />
 
       {usuarios.length === 0 ? (
         <EstadoVazio semCartao icone={Users} titulo="Nenhum usuário cadastrado." />

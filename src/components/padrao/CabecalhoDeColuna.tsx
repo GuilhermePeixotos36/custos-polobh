@@ -7,9 +7,9 @@
  * Excel. A regra (o que conta como filtro ligado, o que o painel oferece) mora em
  * `filtrosColuna.ts`, com teste; aqui só o desenho.
  *
- * O estado dos filtros é da TELA, não do cabeçalho: é ela que soma os filtros de coluna no
- * contador do botão "Filtros" da `BarraFiltros`, limpa tudo no "Limpar filtros" e decide o vazio
- * por filtro. O cabeçalho recebe e devolve o mapa (`filtros` / `onFiltros`).
+ * O estado dos filtros é da TELA, não do cabeçalho: é ela que passa a quantidade de colunas
+ * filtradas à `BarraFiltros` (que mostra o "Limpar filtros (N)" — lista com funil não tem botão
+ * "Filtros", 24/11/2026), limpa tudo no vazio por filtro e decide esse vazio. O cabeçalho recebe e devolve o mapa (`filtros` / `onFiltros`).
  *
  * Só ganha funil a coluna que tem extrator em `valoresFiltro` — Ações e colunas de controle
  * ficam como estão.

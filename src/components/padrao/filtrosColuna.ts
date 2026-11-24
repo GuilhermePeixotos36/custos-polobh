@@ -8,8 +8,8 @@
  *
  * O modelo é o de INCLUSÃO: coluna sem entrada no mapa não filtra; coluna com entrada mostra só
  * as linhas cujo valor está na lista. Marcar de volta todos os valores apaga a entrada — "tudo
- * marcado" e "sem filtro" são a mesma coisa, e guardá-los diferentes acenderia o contador de
- * filtros sem nada estar filtrado. A lista vazia é um filtro de verdade (não passa nada): é o
+ * marcado" e "sem filtro" são a mesma coisa, e guardá-los diferentes acenderia o "Limpar
+ * filtros" sem nada estar filtrado. A lista vazia é um filtro de verdade (não passa nada): é o
  * que a pessoa pediu ao desmarcar tudo, e a tela responde com o vazio por filtro e o "Limpar
  * filtros", em vez de devolver em silêncio a lista inteira.
  *
@@ -46,7 +46,7 @@ export function chaveDoValor(valor: ValorDeFiltro): string {
   return TEXTOS_VAZIOS.has(texto) ? VALOR_VAZIO : texto;
 }
 
-/** Quantas colunas estão filtradas — é o número que soma no botão "Filtros". */
+/** Quantas colunas estão filtradas — é o número do "Limpar filtros (N)" da `BarraFiltros`. */
 export function filtrosDeColunaAtivos(filtros: FiltrosDeColuna): number {
   return Object.keys(filtros).length;
 }
