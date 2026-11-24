@@ -9,15 +9,8 @@ import {
   Badge,
   Button,
   CarregandoTela,
-  Table,
-  THead,
-  Tr,
-  Td,
   EmptyState,
   Eyebrow,
-  ThOrd,
-  useOrdenacao,
-  tomStatusOs,
 } from "@/components/ui";
 import { IcBack, IcChevron, IcCopy, IcPencil, IcEye } from "@/components/icons";
 import { repo } from "@/data";
@@ -25,6 +18,7 @@ import { useAsync } from "@/hooks/useAsync";
 import type { ItemEmissaoOs } from "@/domain/calc";
 import { analisarEmissaoOs, calcularTotais, agruparPorFornecedor, descritivoConsolidado, gastoPorLinhaViaOSs, numeroOs, versaoOs, rotuloTaxa, tituloEc, ROTULO_HONORARIOS_PADRAO, ROTULO_ENCARGOS_PADRAO } from "@/domain/calc";
 import { RentabilidadeItens } from "@/components/RentabilidadeItens";
+import { ListaOssDaEc } from "@/components/listas/ListaOssDaEc";
 import { EcSubGuias, type SubGuiaEc } from "@/components/EcSubGuias";
 import { NavegadorPendencias } from "@/components/NavegadorPendencias";
 import { ObservacoesGeraisEc } from "@/components/ObservacoesGeraisEc";
@@ -111,17 +105,7 @@ export function EcDetail() {
     () => (ec ? gastoPorLinhaViaOSs(ec.linhas, oss ?? []) : {}),
     [ec, oss]
   );
-  const ossOrdenadas = useOrdenacao(
-    useMemo(() => oss ?? [], [oss]),
-    {
-      numero: (o) => o.numero,
-      fornecedor: (o) => o.fornecedor.razaoSocial,
-      itens: (o) => o.ecLinhaIds.length,
-      valor: (o) => valorDaContratacao(o.itens ?? []),
-      status: (o) => o.status,
-    },
-    { col: "numero", dir: "asc" }
-  );
+  // As OSs vinculadas ordenam e filtram dentro de `components/listas/ListaOssDaEc`.
 
   if (loading) return <PageShell title="Carregando…">{null}</PageShell>;
   if (!ec) return <PageShell title="EC não encontrada">{null}</PageShell>;
@@ -475,30 +459,7 @@ export function EcDetail() {
       {(oss ?? []).length === 0 ? (
         <EmptyState title="Nenhuma OS gerada" hint="Marque itens como 'Emitir' e use o botão Emitir OS, no topo da EC." />
       ) : (
-        <Table>
-          <THead>
-            <ThOrd col="numero" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>OS</ThOrd>
-            <ThOrd col="fornecedor" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Fornecedor</ThOrd>
-            <ThOrd col="itens" align="center" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Itens</ThOrd>
-            {verFinanceiro && <ThOrd col="valor" align="right" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Valor OS</ThOrd>}
-            <ThOrd col="status" align="center" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Status</ThOrd>
-          </THead>
-          <tbody>
-            {ossOrdenadas.ordenados.map((o) => (
-              <Tr key={o.id} onClick={() => navigate(`/ordens/${o.id}`)}>
-                <Td className="font-bold">{o.numero}</Td>
-                <Td>{o.fornecedor.razaoSocial}</Td>
-                <Td align="center">
-                  <Badge tom={o.ecLinhaIds.length > 1 ? "info" : "neutral"}>
-                    {o.ecLinhaIds.length > 1 ? `${o.ecLinhaIds.length} consolidados` : "1 item"}
-                  </Badge>
-                </Td>
-                {verFinanceiro && <Td align="right" className="font-bold">{valorDaContratacao(o.itens ?? []) ? brl(valorDaContratacao(o.itens ?? [])) : "a definir"}</Td>}
-                <Td align="center"><Badge tom={tomStatusOs[o.status]}>{o.status}</Badge></Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
+        <ListaOssDaEc oss={oss ?? []} verFinanceiro={verFinanceiro} onAbrir={(o) => navigate(`/ordens/${o.id}`)} />
       )}
     </SecaoPainel>
   );
