@@ -28,7 +28,7 @@ import { CabecalhoOrdenavel, type ColunaCabecalho, type ColunaOpcional } from ".
 import type { ColunaOrdenavel, EstadoOrdenacao } from "./ordenacaoTabela";
 import {
   FILTROS_DE_COLUNA_VAZIOS, VALOR_VAZIO, alternarValor, colunaFiltrada, desmarcarVisiveis, filtrosDeColunaAtivos,
-  marcadosDaColuna, marcarVisiveis, opcoesDaColuna, type ExtratoresDeFiltro, type FiltrosDeColuna,
+  marcadosDaColuna, marcarSomente, marcarVisiveis, opcoesDaColuna, type ExtratoresDeFiltro, type FiltrosDeColuna,
 } from "./filtrosColuna";
 
 /**
@@ -43,8 +43,6 @@ export type ColunaDeLista = ColunaCabecalho & {
 const CAMADA = 10040;
 const LARGURA = 272;
 const MARGEM = 8;
-/** A partir de quantos valores o painel ganha busca: até aqui a lista cabe no olho. */
-const BUSCA_A_PARTIR_DE = 8;
 
 /**
  * O estado dos filtros de coluna de uma lista. `chave` entra no `resetKey` da paginação, como a
@@ -154,7 +152,17 @@ function CorpoDoFiltroPorValores<T>({ coluna, chave, itens, extratores, filtros,
 
   return (
     <>
-      {opcoes.length > BUSCA_A_PARTIR_DE && <BuscaDoPainel coluna={coluna} busca={busca} onBusca={setBusca} />}
+      {/* Busca SEMPRE à vista, como no filtro do Excel (24/11/2026): digitar filtra a lista de
+          valores, e o Enter deixa marcados só os que a busca achou. */}
+      <BuscaDoPainel
+        coluna={coluna}
+        busca={busca}
+        onBusca={setBusca}
+        onConfirmar={() => {
+          if (!termo || valoresVisiveis.length === 0) return;
+          onFiltros(marcarSomente(filtros, chave, valoresVisiveis, todos));
+        }}
+      />
 
       <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs">
         <button
@@ -285,7 +293,8 @@ function CorpoDoFiltroUnico({ coluna, opcoes, atual, onEscolher }: {
 
   return (
     <>
-      {opcoes.length > BUSCA_A_PARTIR_DE && <BuscaDoPainel coluna={coluna} busca={busca} onBusca={setBusca} />}
+      {/* Busca sempre à vista; o Enter escolhe o primeiro valor achado. */}
+      <BuscaDoPainel coluna={coluna} busca={busca} onBusca={setBusca} onConfirmar={() => { if (termo && visiveis[0]) onEscolher(visiveis[0].valor); }} />
       <ul role="radiogroup" aria-label={`Filtrar por ${coluna.rotulo}`} className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border py-1">
         {linhas.map((o) => (
           <li key={o.valor || "__todos"}>
@@ -314,14 +323,26 @@ function CorpoDoFiltroUnico({ coluna, opcoes, atual, onEscolher }: {
 
 /* ------------------------------ o funil em si ------------------------------ */
 
-function BuscaDoPainel({ coluna, busca, onBusca }: { coluna: ColunaCabecalho; busca: string; onBusca: (valor: string) => void }) {
+function BuscaDoPainel({ coluna, busca, onBusca, onConfirmar }: {
+  coluna: ColunaCabecalho;
+  busca: string;
+  onBusca: (valor: string) => void;
+  /** Enter na busca (como no Excel): aplica o que a busca achou. */
+  onConfirmar?: () => void;
+}) {
   return (
     <div className="relative shrink-0 px-3 pt-2.5">
       <Search aria-hidden className="pointer-events-none absolute left-5 top-1/2 mt-1 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
       <input
         value={busca}
         onChange={(e) => onBusca(e.target.value)}
-        placeholder="Buscar valor"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onConfirmar?.();
+          }
+        }}
+        placeholder="Pesquisar (Enter aplica)"
         aria-label={`Buscar valor de ${coluna.rotulo}`}
         className="h-8 w-full rounded-full border border-input bg-card pl-7 pr-3 text-xs text-foreground outline-none placeholder:text-muted-foreground hover:border-brand/50 focus:border-brand focus:ring-2 focus:ring-brand/15"
       />

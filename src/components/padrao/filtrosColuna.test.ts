@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FILTROS_DE_COLUNA_VAZIOS, alternarValor, chaveDoValor, desmarcarVisiveis, diaDoCarimbo, filtrarPorColunas,
-  filtrosDeColunaAtivos, limparColuna, marcarVisiveis, opcoesDaColuna, type ExtratoresDeFiltro,
+  filtrosDeColunaAtivos, limparColuna, marcarSomente, marcarVisiveis, opcoesDaColuna, colunaFiltrada, marcadosDaColuna, type ExtratoresDeFiltro,
 } from "./filtrosColuna";
 
 type Os = { id: number; status: string; fornecedor: string | null; codigo?: number; dia: string };
@@ -145,5 +145,16 @@ describe("diaDoCarimbo", () => {
   it("sem data é vazio", () => {
     expect(diaDoCarimbo(null)).toBe("");
     expect(diaDoCarimbo("lixo")).toBe("");
+  });
+});
+
+describe("marcarSomente (Enter na busca do funil, como no Excel)", () => {
+  const todos = ["Ativa", "Emitida", "Arquivada"];
+  it("deixa marcados só os encontrados", () => {
+    const f = marcarSomente({}, "status", ["Emitida"], todos);
+    expect(marcadosDaColuna(f, "status", todos)).toEqual(["Emitida"]);
+  });
+  it("achar todos é o mesmo que não filtrar", () => {
+    expect(colunaFiltrada(marcarSomente({}, "status", todos, todos), "status")).toBe(false);
   });
 });

@@ -181,6 +181,14 @@ export function desmarcarVisiveis(filtros: FiltrosDeColuna, chave: string, visiv
   return definirMarcados(filtros, chave, marcados, todos);
 }
 
+/**
+ * Enter na busca do funil, como no Excel: ficam marcados SÓ os valores que a busca achou.
+ * Achar todos é o mesmo que não filtrar (`definirMarcados` tira o filtro nesse caso).
+ */
+export function marcarSomente(filtros: FiltrosDeColuna, chave: string, encontrados: readonly string[], todos: readonly string[]): FiltrosDeColuna {
+  return definirMarcados(filtros, chave, new Set(encontrados), todos);
+}
+
 /** Tira o filtro de uma coluna. */
 export function limparColuna(filtros: FiltrosDeColuna, chave: string): FiltrosDeColuna {
   if (!colunaFiltrada(filtros, chave)) return filtros;
