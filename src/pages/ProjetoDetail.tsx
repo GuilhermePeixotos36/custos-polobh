@@ -8,7 +8,7 @@ import { BarraProjeto } from "@/components/layout/BarraSecao";
 import { NAV_PROJETO } from "@/components/layout/nav";
 import {
   Card, Button, Field, Input, Label, TelefoneInput, Select, Badge,
-  Table, THead, Tr, Td, EmptyState, ThOrd, useOrdenacao, type Tom,
+  EmptyState, type Tom,
   CarregandoTela,
 } from "@/components/ui";
 import { IcPlus, IcBack, IcDownload, IcSearch, IcTrash, IcEye, IcEyeOff, IcDoc, IcCopy, IcPencil } from "@/components/icons";
@@ -63,10 +63,10 @@ import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
 import { JanelaModal } from "@/components/padrao/JanelaModal";
 import { CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
 import { Selo } from "@/components/padrao/Selo";
-import { ancoraFornecedorUtil } from "@/domain/dadosUteis";
 import { situacaoEc, ROTULO_SITUACAO_EC } from "@/domain/ec";
 import { osIncentivada } from "@/domain/os";
 import { ListaEcsDoProjeto } from "@/components/listas/ListaEcsDoProjeto";
+import { ListaDadosUteis } from "@/components/listas/ListaDadosUteis";
 import { ListaOssDoProjeto } from "@/components/listas/ListaOssDoProjeto";
 import { CredenciamentoProjeto } from "@/components/CredenciamentoProjeto";
 import { dadosUteisDosFornecedores } from "@/domain/dadosUteis";
@@ -298,18 +298,8 @@ export function ProjetoDetail() {
     [ossDoProjeto, ecsAll]
   );
 
-  // Ordenação da folha de Dados Úteis (as listas de EC e OS ordenam dentro de `components/listas`).
-  const fornecedoresOrdenados = useOrdenacao(
-    fornecedores,
-    {
-      fornecedor: (f) => f.fornecedor,
-      itens: (f) => f.itens.join(", "),
-      contato: (f) => f.contato,
-      telefone: (f) => f.telefone,
-      email: (f) => f.email,
-    },
-    { col: "fornecedor", dir: "asc" }
-  );
+  // A folha de Dados Úteis ordena e filtra dentro de `components/listas/ListaDadosUteis`, como as
+  // listas de EC e OS.
 
   // Linhas do cronograma (uma por etapa da OS, com Data e Horário próprios).
   // Se ainda não houver etapas cadastradas nas OSs, cai para as contratações da EC.
@@ -1359,30 +1349,7 @@ export function ProjetoDetail() {
           {fornecedores.length === 0 ? (
             <div className="p-6"><EmptyState title="Nenhum fornecedor" hint="Aparecem aqui os fornecedores das OSs do projeto." /></div>
           ) : (
-            <Table>
-              <THead>
-                <ThOrd col="fornecedor" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Nome Fantasia</ThOrd>
-                <ThOrd col="itens" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Itens da EC</ThOrd>
-                <ThOrd col="contato" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Nome</ThOrd>
-                <ThOrd col="telefone" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Telefone</ThOrd>
-                <ThOrd col="email" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>E-mail</ThOrd>
-              </THead>
-              <tbody>
-                {fornecedoresOrdenados.ordenados.map((f, i) => (
-                  <Tr key={i} id={idAncoraPendencia(ancoraFornecedorUtil(id, f.chave))}>
-                    <Td className="font-bold text-ink">{f.fornecedor}</Td>
-                    {/* Um item por linha: a lista corrida vira um bloco de texto
-                        que ninguém bate com o olho. */}
-                    <Td className="text-xs">
-                      {f.itens.length ? f.itens.map((it) => <div key={it}>{it}</div>) : "—"}
-                    </Td>
-                    <Td className="text-xs">{f.contato || "—"}</Td>
-                    <Td className="text-xs whitespace-nowrap">{f.telefone || "—"}</Td>
-                    <Td className="text-xs">{f.email || "—"}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
+            <ListaDadosUteis projetoId={id} fornecedores={fornecedores} />
           )}
         </SecaoPainel>
       )}

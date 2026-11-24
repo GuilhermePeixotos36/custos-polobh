@@ -112,6 +112,28 @@ describe("opcoesDaColuna", () => {
   });
 });
 
+describe("célula com lista de valores", () => {
+  type Forn = { nome: string; itens: string[] };
+  const FORNS: Forn[] = [
+    { nome: "Sonora", itens: ["Som", "Luz"] },
+    { nome: "Palco BH", itens: ["Palco"] },
+    { nome: "Novo", itens: [] },
+  ];
+  const EXT: ExtratoresDeFiltro<Forn> = { itens: (f) => f.itens };
+  it("cada valor da lista entra no painel por si; lista vazia é (vazio)", () => {
+    expect(opcoesDaColuna(FORNS, "itens", {}, EXT)).toEqual([
+      { valor: "Luz", quantidade: 1 },
+      { valor: "Palco", quantidade: 1 },
+      { valor: "Som", quantidade: 1 },
+      { valor: "", quantidade: 1 },
+    ]);
+  });
+  it("a linha passa se QUALQUER valor dela estiver marcado", () => {
+    expect(filtrarPorColunas(FORNS, { itens: ["Luz"] }, EXT).map((f) => f.nome)).toEqual(["Sonora"]);
+    expect(filtrarPorColunas(FORNS, { itens: ["Palco", ""] }, EXT).map((f) => f.nome)).toEqual(["Palco BH", "Novo"]);
+  });
+});
+
 describe("diaDoCarimbo", () => {
   it("data pura passa como está", () => {
     expect(diaDoCarimbo("2026-11-09")).toBe("2026-11-09");

@@ -26,8 +26,16 @@ export type ValorDeFiltro = string | number | null | undefined;
 /** Coluna → valores marcados. Coluna ausente = sem filtro. */
 export type FiltrosDeColuna = Readonly<Record<string, readonly string[]>>;
 
-/** Extratores por chave de coluna: só a coluna que tem extrator é filtrável. */
-export type ExtratoresDeFiltro<T> = Readonly<Record<string, (item: T) => ValorDeFiltro>>;
+/**
+ * Extratores por chave de coluna: só a coluna que tem extrator é filtrável.
+ *
+ * A célula que mostra uma LISTA (os itens que um fornecedor entrega no projeto) devolve a lista:
+ * cada valor entra no painel por si, e a linha passa se QUALQUER um deles estiver marcado —
+ * marcar "Som" mostra todo fornecedor que entrega som, junto com o que mais ele entregar. A
+ * combinação inteira como um valor só ("Som, Luz, Palco") daria um valor por linha, e o painel
+ * não serviria para nada. Lista vazia conta como "(vazio)".
+ */
+export type ExtratoresDeFiltro<T> = Readonly<Record<string, (item: T) => ValorDeFiltro | readonly ValorDeFiltro[]>>;
 
 export const FILTROS_DE_COLUNA_VAZIOS: FiltrosDeColuna = {};
 
@@ -44,6 +52,13 @@ export function chaveDoValor(valor: ValorDeFiltro): string {
   if (typeof valor === "number") return Number.isFinite(valor) ? String(valor) : VALOR_VAZIO;
   const texto = valor.trim();
   return TEXTOS_VAZIOS.has(texto) ? VALOR_VAZIO : texto;
+}
+
+/** Os valores de UMA célula como o filtro os guarda — um só, ou os da lista, sem repetir. */
+export function chavesDaCelula(valor: ValorDeFiltro | readonly ValorDeFiltro[]): string[] {
+  if (!Array.isArray(valor)) return [chaveDoValor(valor as ValorDeFiltro)];
+  const chaves = [...new Set(valor.map(chaveDoValor).filter((v) => v !== VALOR_VAZIO))];
+  return chaves.length ? chaves : [VALOR_VAZIO];
 }
 
 /** Quantas colunas estão filtradas — é o número do "Limpar filtros (N)" da `BarraFiltros`. */
@@ -67,7 +82,7 @@ export function passaNosFiltros<T>(
     const extrair = extratores[chave];
     // Filtro de uma coluna que já não existe nesta tela (estado antigo): não esconde nada.
     if (!extrair) continue;
-    if (!marcados.includes(chaveDoValor(extrair(item)))) return false;
+    if (!chavesDaCelula(extrair(item)).some((v) => marcados.includes(v))) return false;
   }
   return true;
 }
@@ -106,8 +121,7 @@ export function opcoesDaColuna<T>(
   const contagem = new Map<string, number>();
   for (const item of itens) {
     if (!passaNosFiltros(item, filtros, extratores, chave)) continue;
-    const valor = chaveDoValor(extrair(item));
-    contagem.set(valor, (contagem.get(valor) ?? 0) + 1);
+    for (const valor of chavesDaCelula(extrair(item))) contagem.set(valor, (contagem.get(valor) ?? 0) + 1);
   }
   for (const marcado of filtros[chave] ?? []) if (!contagem.has(marcado)) contagem.set(marcado, 0);
   const sentido = tipo === "data" ? -1 : 1;
