@@ -7,6 +7,7 @@ vi.mock("@/lib/supabaseClient", () => ({ supabase: { rpc: (...a: unknown[]) => r
 import {
   antesEDepois, buscaSeguraParaOr, coletarParaExportar, funcaoAusente, rotuloDaOrigem, consultarLogs, filtrosAtivos, filtrosIniciais, itemDaTrilhaAntiga, limitarPeriodo,
   opcoesDeTela, parametrosDaConsulta, periodoPadrao, rotuloDaAcao, rotuloDaTela, semFiltrosDoPainel, LogsIndisponiveis,
+  filtroDaColunaDeSituacao, filtroDeSituacaoForaDaColuna, filtrosDeColunaAtivosDosLogs, semFiltrosDeColuna,
   type Consultar, type ItemLog,
 } from "./logsStore";
 
@@ -45,6 +46,24 @@ describe("filtros", () => {
     const limpo = semFiltrosDoPainel(f);
     expect(filtrosAtivos(limpo)).toBe(0);
     expect(limpo).toMatchObject({ busca: "x", inicio: f.inicio, fim: f.fim, pagina: 1 });
+  });
+  it("funis: a coluna de situação é Nível em Erros e Resultado nas outras abas; o outro fica à vista", () => {
+    expect(filtroDaColunaDeSituacao("erros")).toBe("nivel");
+    expect(filtroDaColunaDeSituacao("atividades")).toBe("resultado");
+    expect(filtroDeSituacaoForaDaColuna("erros")).toBe("resultado");
+    expect(filtroDeSituacaoForaDaColuna("acessos")).toBe("nivel");
+  });
+  it("'Limpar filtros (N)' conta e desliga só os funis da aba, e volta para a página 1", () => {
+    const f = {
+      ...filtrosIniciais("2026-03-10"), busca: "x", usuarioId: "u1", tela: "/ordens", resultado: "falha", nivel: "aviso",
+      correlacao: "c1", pagina: 4,
+    };
+    // Atividades: usuário, tela e resultado são funis; o nível está à vista na barra.
+    expect(filtrosDeColunaAtivosDosLogs(f)).toBe(3);
+    const limpo = semFiltrosDeColuna(f);
+    expect(limpo).toMatchObject({ usuarioId: "", tela: "", resultado: "", origem: "", nivel: "aviso", correlacao: "c1", busca: "x", pagina: 1 });
+    expect(filtrosDeColunaAtivosDosLogs({ ...f, aba: "erros" })).toBe(3);
+    expect(semFiltrosDeColuna({ ...f, aba: "erros" })).toMatchObject({ nivel: "", resultado: "falha" });
   });
 });
 

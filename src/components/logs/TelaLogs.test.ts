@@ -98,6 +98,21 @@ describe("TelaLogs", () => {
     expect(document.body.textContent).not.toContain("só aparecem para quem tem a permissão de Auditoria");
   });
 
+  it("filtro no funil da coluna vai para a consulta (página 1); sem botão Filtros; 'Limpar filtros (N)' desliga", async () => {
+    const { consultar, chamadas } = falso();
+    await montar(consultar);
+    expect(botaoPorTexto("Filtros")).toBeUndefined();
+    expect(botaoPorTexto("Filtrar por Ação")).toBeUndefined(); // a consulta não filtra por ação
+    await act(async () => { botaoPorTexto("Filtrar por Origem")!.click(); });
+    const servidor = [...document.querySelectorAll('[role="dialog"] label')].find((l) => l.textContent?.includes("Servidor"));
+    await act(async () => { servidor!.querySelector("input")!.click(); });
+    expect(chamadas.at(-1)).toMatchObject({ origem: "edge", pagina: 1 });
+    const limpar = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Limpar filtros (1)"));
+    expect(limpar).toBeDefined();
+    await act(async () => { limpar!.click(); });
+    expect(chamadas.at(-1)?.origem).toBe("");
+  });
+
   it("sem a função no banco: mensagem de logs indisponíveis", async () => {
     await montar(async () => { throw new LogsIndisponiveis(); });
     expect(document.body.textContent).toContain("Os logs ainda não estão disponíveis neste ambiente (a atualização do banco está pendente).");

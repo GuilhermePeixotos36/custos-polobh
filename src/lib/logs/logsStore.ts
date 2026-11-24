@@ -195,6 +195,42 @@ export function semFiltrosDoPainel(f: FiltrosLogs): FiltrosLogs {
   return { ...f, usuarioId: "", nivel: "", resultado: "", tela: "", origem: "", correlacao: "", pagina: 1 };
 }
 
+/**
+ * Os filtros da consulta que moram no FUNIL de uma coluna da lista (24/11/2026: lista com funil
+ * não tem botão "Filtros"). Usuário → coluna Usuário; tela → "Alvo / tela"; origem → Origem; e a
+ * coluna de situação, que é Nível na aba Erros e Resultado nas outras.
+ *
+ * O outro dos dois (Resultado na aba Erros, Nível nas outras) não tem coluna naquela aba: fica
+ * como controle sempre à vista na barra (`filtroDeSituacaoForaDaColuna`), nunca escondido.
+ */
+export type FiltroDeColunaLogs = "usuarioId" | "tela" | "nivel" | "resultado" | "origem";
+
+/** O filtro que a coluna de situação mostra nesta aba. */
+export function filtroDaColunaDeSituacao(aba: AbaLogs): "nivel" | "resultado" {
+  return aba === "erros" ? "nivel" : "resultado";
+}
+
+/** O filtro de situação que, nesta aba, não tem coluna (e por isso fica à vista na barra). */
+export function filtroDeSituacaoForaDaColuna(aba: AbaLogs): "nivel" | "resultado" {
+  return aba === "erros" ? "resultado" : "nivel";
+}
+
+export function filtrosDeColunaDaAba(aba: AbaLogs): FiltroDeColunaLogs[] {
+  return ["usuarioId", "tela", filtroDaColunaDeSituacao(aba), "origem"];
+}
+
+/** Quantos funis estão ligados — o número do "Limpar filtros (N)" da barra. */
+export function filtrosDeColunaAtivosDosLogs(f: FiltrosLogs): number {
+  return filtrosDeColunaDaAba(f.aba).filter((k) => f[k].trim() !== "").length;
+}
+
+/** Desliga os funis da aba (o "Limpar filtros (N)" da barra); período, busca, correlação e o filtro à vista ficam. */
+export function semFiltrosDeColuna(f: FiltrosLogs): FiltrosLogs {
+  const limpo = { ...f, pagina: 1 };
+  for (const k of filtrosDeColunaDaAba(f.aba)) limpo[k] = "";
+  return limpo;
+}
+
 /** Limites do período em ISO com fuso de Brasília (UTC−3, sem horário de verão desde 2019). */
 function limitesDoPeriodo(f: FiltrosLogs): { de: string; ate: string } {
   const { inicio, fim } = limitarPeriodo(f.inicio, f.fim);

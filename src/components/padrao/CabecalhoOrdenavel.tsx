@@ -41,6 +41,11 @@ export type ColunaCabecalho = ColunaOrdenavel & {
    * identificação, sem desenhá-lo.
    */
   conteudo?: ReactNode;
+  /**
+   * A coluna tem `chave` (o funil do filtro precisa dela) mas NÃO ordena — a lista paginada no
+   * banco que só ordena por data (Logs): um botão de ordenar que não ordena seria mentira.
+   */
+  semOrdenar?: boolean;
 };
 
 /**
@@ -162,7 +167,7 @@ function ThOrdenavel({ coluna, ordem, onOrdenar, extra, grudado }: {
 }) {
   // Sem `chave` não há dado por trás da coluna (Ações, Recibo); com `conteudo` o `<th>` já é um
   // controle. Nos dois casos não há botão nem `aria-sort` para anunciar.
-  const ordenavel = Boolean(coluna.chave) && coluna.conteudo === undefined;
+  const ordenavel = Boolean(coluna.chave) && coluna.conteudo === undefined && !coluna.semOrdenar;
   const ativa = ordenavel && coluna.chave === ordem.chave;
   // Abreviado, o rótulo sai em duas camadas: a curta para o olho e a inteira para o leitor de
   // tela. `aria-label` no botão faria o mesmo, mas deixaria o `<th>` (que é o que o leitor anuncia

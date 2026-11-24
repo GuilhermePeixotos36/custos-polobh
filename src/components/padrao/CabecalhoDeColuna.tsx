@@ -13,8 +13,11 @@
  *
  * Só ganha funil a coluna que tem extrator em `valoresFiltro` — Ações e colunas de controle
  * ficam como estão.
+ *
+ * Lista paginada no banco usa a variante `CabecalhoDeColunaNoBanco` (mais abaixo): o mesmo funil,
+ * com os valores conhecidos da consulta em vez dos valores da página.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Filter, Search } from "lucide-react";
 
@@ -102,7 +105,7 @@ export function CabecalhoDeColuna<T>({
   );
 }
 
-/** O funil de uma coluna e o painel que ele abre. */
+/** O funil de uma coluna filtrada em memória: as caixas de marcação, como o Excel. */
 function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltros }: {
   coluna: ColunaDeLista;
   chave: string;
@@ -111,27 +114,33 @@ function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltro
   filtros: FiltrosDeColuna;
   onFiltros: (filtros: FiltrosDeColuna) => void;
 }) {
-  const [aberto, setAberto] = useState(false);
+  return (
+    <FunilFlutuante rotulo={`Filtrar por ${coluna.rotulo}`} ligado={colunaFiltrada(filtros, chave)}>
+      {() => (
+        <CorpoDoFiltroPorValores coluna={coluna} chave={chave} itens={itens} extratores={extratores} filtros={filtros} onFiltros={onFiltros} />
+      )}
+    </FunilFlutuante>
+  );
+}
+
+/**
+ * O miolo do painel de caixas. Só existe com o painel aberto: os valores são N linhas × M colunas
+ * a cada tecla da busca da lista, e o painel fechado não mostra nenhum deles. A busca do painel
+ * mora aqui pelo mesmo motivo — fechou, ela some junto e o painel reabre limpo.
+ */
+function CorpoDoFiltroPorValores<T>({ coluna, chave, itens, extratores, filtros, onFiltros }: {
+  coluna: ColunaDeLista;
+  chave: string;
+  itens: readonly T[];
+  extratores: ExtratoresDeFiltro<T>;
+  filtros: FiltrosDeColuna;
+  onFiltros: (filtros: FiltrosDeColuna) => void;
+}) {
   const [busca, setBusca] = useState("");
-  const [posicao, setPosicao] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
-  const botao = useRef<HTMLButtonElement>(null);
-  const painel = useRef<HTMLElement>(null);
-  const idPainel = `${useId()}-filtro`;
-  const { montado, saindo } = usePresenca(aberto);
   const ligado = colunaFiltrada(filtros, chave);
-
-  function fechar() {
-    setAberto(false);
-    setBusca("");
-    botao.current?.focus();
-  }
-  useFecharComEsc(fechar, aberto);
-
-  // Os valores só são contados com o painel aberto: são N linhas × M colunas a cada tecla da busca
-  // da lista, e o painel fechado não mostra nenhum deles.
   const opcoes = useMemo(
-    () => (aberto ? opcoesDaColuna(itens, chave, filtros, extratores, coluna.tipo ?? "texto") : []),
-    [aberto, itens, chave, filtros, extratores, coluna.tipo],
+    () => opcoesDaColuna(itens, chave, filtros, extratores, coluna.tipo ?? "texto"),
+    [itens, chave, filtros, extratores, coluna.tipo],
   );
   const todos = useMemo(() => opcoes.map((o) => o.valor), [opcoes]);
   const marcados = useMemo(() => new Set(marcadosDaColuna(filtros, chave, todos)), [filtros, chave, todos]);
@@ -142,7 +151,205 @@ function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltro
     ? opcoes.filter((o) => rotuloDe(o.valor).toLocaleLowerCase("pt-BR").includes(termo))
     : opcoes;
   const valoresVisiveis = visiveis.map((o) => o.valor);
-  const comBusca = opcoes.length > BUSCA_A_PARTIR_DE;
+
+  return (
+    <>
+      {opcoes.length > BUSCA_A_PARTIR_DE && <BuscaDoPainel coluna={coluna} busca={busca} onBusca={setBusca} />}
+
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs">
+        <button
+          type="button"
+          onClick={() => onFiltros(marcarVisiveis(filtros, chave, valoresVisiveis, todos))}
+          className="rounded-sm font-semibold text-brand-forte hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+        >
+          Selecionar todos
+        </button>
+        <button
+          type="button"
+          onClick={() => onFiltros(desmarcarVisiveis(filtros, chave, valoresVisiveis, todos))}
+          className="rounded-sm font-semibold text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+        >
+          Limpar
+        </button>
+      </div>
+
+      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border py-1">
+        {visiveis.length === 0 ? (
+          <li className="px-3 py-3 text-xs text-muted-foreground">
+            {opcoes.length === 0 ? "Nenhum valor nesta coluna." : "Nenhum valor com essa busca."}
+          </li>
+        ) : (
+          visiveis.map((o) => (
+            <li key={o.valor}>
+              <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted/60">
+                <input
+                  type="checkbox"
+                  checked={marcados.has(o.valor)}
+                  onChange={() => onFiltros(alternarValor(filtros, chave, o.valor, todos))}
+                  className="h-4 w-4 shrink-0 rounded border-input accent-brand"
+                />
+                <span className={cn("min-w-0 flex-1 truncate", o.valor === VALOR_VAZIO && "italic text-muted-foreground")}>
+                  {rotuloDe(o.valor)}
+                </span>
+                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{o.quantidade}</span>
+              </label>
+            </li>
+          ))
+        )}
+      </ul>
+
+      {ligado && marcados.size === 0 && (
+        <p className="shrink-0 border-t border-border px-3 py-2 text-2xs text-muted-foreground">
+          Nenhum valor marcado: a lista fica vazia.
+        </p>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------ filtro no banco ------------------------------ */
+
+/** Um valor que a consulta ao banco aceita, como a tela o escreve. */
+export type OpcaoDoBanco = { valor: string; rotulo: string };
+
+/**
+ * Cabeçalho de coluna para a lista PAGINADA NO BANCO (a tela Logs, 24/11/2026).
+ *
+ * Ali a tela só tem uma página de 50 linhas; contar valores nela, ou esconder linhas dela, mentiria
+ * — o painel ofereceria só o que caiu nesta página, e "filtrar" esconderia linhas sem trazer as das
+ * outras páginas. Por isso o funil desta variante não lê as linhas: oferece os valores CONHECIDOS
+ * da coluna (as listas fixas da consulta, `opcoes`) e a escolha vira filtro da consulta
+ * (`onFiltro`), que a tela manda ao banco voltando para a página 1.
+ *
+ * É escolha ÚNICA (botões de opção, com "Todos" no topo), e não caixas: a consulta aceita um valor
+ * por filtro. Caixas que deixassem marcar dois e filtrassem por um seriam um filtro que mente.
+ * Escolher fecha o painel — é uma decisão só, e a lista recarrega por trás.
+ *
+ * A coluna só ganha funil se tiver entrada em `opcoes`; a que não tiver ordenação no banco declara
+ * `semOrdenar` (o rótulo fica, sem o botão de ordenar).
+ */
+export function CabecalhoDeColunaNoBanco({ colunas, ordem, onOrdenar, opcoes, filtros, onFiltro, className }: {
+  colunas: readonly (ColunaDeLista | false | null | undefined)[];
+  ordem: EstadoOrdenacao;
+  onOrdenar: (coluna: ColunaOrdenavel) => void;
+  /** Chave da coluna → os valores que a consulta aceita para ela. */
+  opcoes: Readonly<Record<string, readonly OpcaoDoBanco[]>>;
+  /** Chave da coluna → o valor escolhido ("" = todos). */
+  filtros: Readonly<Record<string, string>>;
+  onFiltro: (chave: string, valor: string) => void;
+  className?: string;
+}) {
+  return (
+    <CabecalhoOrdenavel
+      colunas={colunas as readonly ColunaOpcional[]}
+      ordem={ordem}
+      onOrdenar={onOrdenar}
+      className={className}
+      acessorio={(coluna) => {
+        const chave = coluna.chave;
+        const lista = chave ? opcoes[chave] : undefined;
+        if (!chave || !lista) return null;
+        const rotulo = `Filtrar por ${coluna.rotulo}`;
+        const atual = filtros[chave] ?? "";
+        return (
+          <FunilFlutuante rotulo={rotulo} ligado={atual !== ""}>
+            {({ fechar }) => (
+              <CorpoDoFiltroUnico
+                coluna={coluna}
+                opcoes={lista}
+                atual={atual}
+                onEscolher={(valor) => { onFiltro(chave, valor); fechar(); }}
+              />
+            )}
+          </FunilFlutuante>
+        );
+      }}
+    />
+  );
+}
+
+function CorpoDoFiltroUnico({ coluna, opcoes, atual, onEscolher }: {
+  coluna: ColunaCabecalho;
+  opcoes: readonly OpcaoDoBanco[];
+  atual: string;
+  onEscolher: (valor: string) => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const nome = useId();
+  const termo = busca.trim().toLocaleLowerCase("pt-BR");
+  const visiveis = termo ? opcoes.filter((o) => o.rotulo.toLocaleLowerCase("pt-BR").includes(termo)) : opcoes;
+  // O valor escolhido que não está na lista (um usuário que saiu do cadastro) continua à vista,
+  // para poder ser desligado — marcação invisível seria um filtro que ninguém acha.
+  const fora = atual && !opcoes.some((o) => o.valor === atual) ? [{ valor: atual, rotulo: atual }] : [];
+  const linhas: OpcaoDoBanco[] = [{ valor: "", rotulo: "Todos" }, ...fora, ...visiveis];
+
+  return (
+    <>
+      {opcoes.length > BUSCA_A_PARTIR_DE && <BuscaDoPainel coluna={coluna} busca={busca} onBusca={setBusca} />}
+      <ul role="radiogroup" aria-label={`Filtrar por ${coluna.rotulo}`} className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border py-1">
+        {linhas.map((o) => (
+          <li key={o.valor || "__todos"}>
+            <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted/60">
+              <input
+                type="radio"
+                name={nome}
+                checked={atual === o.valor}
+                onChange={() => onEscolher(o.valor)}
+                className="h-4 w-4 shrink-0 border-input accent-brand"
+              />
+              <span className={cn("min-w-0 flex-1 truncate", o.valor === "" && "font-semibold")}>{o.rotulo}</span>
+            </label>
+          </li>
+        ))}
+        {termo && visiveis.length === 0 && (
+          <li className="px-3 py-3 text-xs text-muted-foreground">Nenhum valor com essa busca.</li>
+        )}
+      </ul>
+      <p className="shrink-0 border-t border-border px-3 py-2 text-2xs text-muted-foreground">
+        Um valor por vez: o filtro vale para todas as páginas.
+      </p>
+    </>
+  );
+}
+
+/* ------------------------------ o funil em si ------------------------------ */
+
+function BuscaDoPainel({ coluna, busca, onBusca }: { coluna: ColunaCabecalho; busca: string; onBusca: (valor: string) => void }) {
+  return (
+    <div className="relative shrink-0 px-3 pt-2.5">
+      <Search aria-hidden className="pointer-events-none absolute left-5 top-1/2 mt-1 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+      <input
+        value={busca}
+        onChange={(e) => onBusca(e.target.value)}
+        placeholder="Buscar valor"
+        aria-label={`Buscar valor de ${coluna.rotulo}`}
+        className="h-8 w-full rounded-full border border-input bg-card pl-7 pr-3 text-xs text-foreground outline-none placeholder:text-muted-foreground hover:border-brand/50 focus:border-brand focus:ring-2 focus:ring-brand/15"
+      />
+    </div>
+  );
+}
+
+/**
+ * O botão do funil e o painel flutuante — a casca, igual nas duas variantes (em memória e no
+ * banco). O miolo vem de `children`, que só é chamado com o painel montado.
+ */
+function FunilFlutuante({ rotulo, ligado, children }: {
+  rotulo: string;
+  ligado: boolean;
+  children: (contexto: { fechar: () => void }) => ReactNode;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const [posicao, setPosicao] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  const botao = useRef<HTMLButtonElement>(null);
+  const painel = useRef<HTMLElement>(null);
+  const idPainel = `${useId()}-filtro`;
+  const { montado, saindo } = usePresenca(aberto);
+
+  function fechar() {
+    setAberto(false);
+    botao.current?.focus();
+  }
+  useFecharComEsc(fechar, aberto);
 
   // Pendurado no `body`, posicionado pelo funil — a tabela rola de lado no celular e a célula
   // cortaria o painel. Alinhado pela esquerda do funil, sem sair da janela.
@@ -173,7 +380,6 @@ function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltro
       const alvo = evento.target as Node;
       if (botao.current?.contains(alvo) || painel.current?.contains(alvo)) return;
       setAberto(false);
-      setBusca("");
     }
     document.addEventListener("pointerdown", aoApontar, true);
     return () => document.removeEventListener("pointerdown", aoApontar, true);
@@ -189,19 +395,17 @@ function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aberto, posicao !== null]);
 
-  const rotuloBotao = `Filtrar por ${coluna.rotulo}`;
-
   return (
     <>
       <button
         ref={botao}
         type="button"
         onClick={() => (aberto ? fechar() : setAberto(true))}
-        aria-label={rotuloBotao}
+        aria-label={rotulo}
         aria-expanded={aberto}
         aria-controls={aberto ? idPainel : undefined}
         aria-haspopup="dialog"
-        title={ligado ? `${rotuloBotao} (filtro ligado)` : rotuloBotao}
+        title={ligado ? `${rotulo} (filtro ligado)` : rotulo}
         // Sobre o cabeçalho grafite: desligado, o funil é contorno discreto que acende no cursor;
         // ligado, preenchido sobre o laranja, que se acha de longe numa fileira de colunas.
         className={cn(
@@ -221,7 +425,7 @@ function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltro
               ref={painel}
               id={idPainel}
               role="dialog"
-              aria-label={rotuloBotao}
+              aria-label={rotulo}
               aria-hidden={saindo || undefined}
               inert={saindo ? "" : undefined}
               style={{ position: "fixed", left: posicao.left, top: posicao.top, width: Math.min(LARGURA, window.innerWidth - MARGEM * 2), maxHeight: posicao.maxHeight, zIndex: CAMADA }}
@@ -232,69 +436,9 @@ function FiltroDaColuna<T>({ coluna, chave, itens, extratores, filtros, onFiltro
               )}
             >
               <header className="shrink-0 border-b border-border px-3 py-2.5">
-                <h2 className="text-sm font-semibold text-navy">{rotuloBotao}</h2>
+                <h2 className="text-sm font-semibold text-navy">{rotulo}</h2>
               </header>
-
-              {comBusca && (
-                <div className="relative shrink-0 px-3 pt-2.5">
-                  <Search aria-hidden className="pointer-events-none absolute left-5 top-1/2 mt-1 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    value={busca}
-                    onChange={(e) => setBusca(e.target.value)}
-                    placeholder="Buscar valor"
-                    aria-label={`Buscar valor de ${coluna.rotulo}`}
-                    className="h-8 w-full rounded-full border border-input bg-card pl-7 pr-3 text-xs text-foreground outline-none placeholder:text-muted-foreground hover:border-brand/50 focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  />
-                </div>
-              )}
-
-              <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => onFiltros(marcarVisiveis(filtros, chave, valoresVisiveis, todos))}
-                  className="rounded-sm font-semibold text-brand-forte hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
-                >
-                  Selecionar todos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onFiltros(desmarcarVisiveis(filtros, chave, valoresVisiveis, todos))}
-                  className="rounded-sm font-semibold text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
-                >
-                  Limpar
-                </button>
-              </div>
-
-              <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border py-1">
-                {visiveis.length === 0 ? (
-                  <li className="px-3 py-3 text-xs text-muted-foreground">
-                    {opcoes.length === 0 ? "Nenhum valor nesta coluna." : "Nenhum valor com essa busca."}
-                  </li>
-                ) : (
-                  visiveis.map((o) => (
-                    <li key={o.valor}>
-                      <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted/60">
-                        <input
-                          type="checkbox"
-                          checked={marcados.has(o.valor)}
-                          onChange={() => onFiltros(alternarValor(filtros, chave, o.valor, todos))}
-                          className="h-4 w-4 shrink-0 rounded border-input accent-brand"
-                        />
-                        <span className={cn("min-w-0 flex-1 truncate", o.valor === VALOR_VAZIO && "italic text-muted-foreground")}>
-                          {rotuloDe(o.valor)}
-                        </span>
-                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{o.quantidade}</span>
-                      </label>
-                    </li>
-                  ))
-                )}
-              </ul>
-
-              {ligado && marcados.size === 0 && (
-                <p className="shrink-0 border-t border-border px-3 py-2 text-2xs text-muted-foreground">
-                  Nenhum valor marcado: a lista fica vazia.
-                </p>
-              )}
+              {children({ fechar })}
             </section>,
             document.body,
           )

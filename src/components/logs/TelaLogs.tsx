@@ -5,12 +5,16 @@
  * Recebe a consulta por prop (`consultar`) para poder ser montada sem banco. Tudo o que filtra,
  * pagina e ordena vai para o banco; a tela só guarda os filtros e mostra o que voltou. Não tem
  * editar, excluir, alerta nem atualização automática: o log é só de inserção e é consulta.
+ *
+ * Sem botão "Filtros" (24/11/2026): Usuário, Tela, Nível/Resultado e Origem, que eram do painel,
+ * moram no funil da coluna correspondente (`TabelaLogs`), e a barra mostra "Limpar filtros (N)".
+ * O filtro de situação que a aba não mostra em coluna (Resultado em Erros, Nível nas outras) fica
+ * como select sempre à vista em `acoes`, ao lado do período.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ScrollText, Search } from "lucide-react";
 import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
 import { BarraFiltros } from "@/components/padrao/BarraFiltros";
-import { ComboBox } from "@/components/padrao/ComboBox";
 import { EsqueletoTabela } from "@/components/padrao/EsqueletoTabela";
 import { EstadoVazio } from "@/components/padrao/EstadoVazio";
 import { FilterPills, filterControlClass } from "@/components/padrao/FilterPills";
@@ -22,9 +26,9 @@ import { cn } from "@/lib/utils";
 import { baixarArquivo } from "@/lib/download";
 import { csvDosLogs, nomeDoCsv } from "@/lib/logs/csv";
 import {
-  ABAS_LOGS, LogsIndisponiveis, ROTULO_NIVEL, ROTULO_ORIGEM_LOG, ROTULO_RESULTADO, TETO_EXPORTACAO,
-  addDias, coletarParaExportar, filtrosAtivos, filtrosIniciais, hojeISO, limitarPeriodo, opcoesDeTela, periodoPadrao,
-  semFiltrosDoPainel, type AbaLogs, type Consultar, type FiltrosLogs, type ItemLog, type RespostaDeLogs,
+  ABAS_LOGS, LogsIndisponiveis, ROTULO_NIVEL, ROTULO_RESULTADO, TETO_EXPORTACAO,
+  addDias, coletarParaExportar, filtroDeSituacaoForaDaColuna, filtrosAtivos, filtrosDeColunaAtivosDosLogs, filtrosIniciais, hojeISO,
+  limitarPeriodo, periodoPadrao, semFiltrosDeColuna, semFiltrosDoPainel, type AbaLogs, type Consultar, type FiltrosLogs, type ItemLog, type RespostaDeLogs,
 } from "@/lib/logs/logsStore";
 import { confirmar } from "@/store/confirm";
 import { DetalheLog } from "./DetalheLog";
@@ -151,7 +155,20 @@ export function TelaLogs({ consultar, podeExportar, carregarUsuarios, hoje: hoje
   const primeiraCarga = carregando && resposta === null;
   const ativos = filtrosAtivos(filtros);
   const comFiltro = ativos > 0 || filtros.busca.trim() !== "";
-  const opcoesTela = opcoesDeTela();
+  const funisLigados = filtrosDeColunaAtivosDosLogs(filtros);
+  /** O filtro de situação sem coluna nesta aba — à vista na barra, nunca escondido. */
+  const foraDaColuna = filtroDeSituacaoForaDaColuna(filtros.aba);
+  const situacaoAVista = foraDaColuna === "nivel" ? (
+    <select aria-label="Filtrar por nível" value={filtros.nivel} onChange={(e) => mudar({ nivel: e.target.value })} className={filterControlClass}>
+      <option value="">Todos os níveis</option>
+      {Object.entries(ROTULO_NIVEL).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
+    </select>
+  ) : (
+    <select aria-label="Filtrar por resultado" value={filtros.resultado} onChange={(e) => mudar({ resultado: e.target.value })} className={filterControlClass}>
+      <option value="">Todos os resultados</option>
+      {Object.entries(ROTULO_RESULTADO).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
+    </select>
+  );
 
   const limparTudo = () => {
     setBuscaDigitada("");
@@ -212,13 +229,14 @@ export function TelaLogs({ consultar, podeExportar, carregarUsuarios, hoje: hoje
           onBusca={setBuscaDigitada}
           placeholderBusca="Buscar no texto"
           rotuloBusca="Buscar nos logs"
-          ativos={ativos}
-          onLimpar={() => setFiltros((f) => semFiltrosDoPainel(f))}
+          filtrosDeColuna={funisLigados}
+          onLimpar={() => setFiltros((f) => semFiltrosDeColuna(f))}
           contagem={primeiraCarga || erro ? undefined : `${total} evento(s)`}
           className="movel:[&_button]:h-10 movel:[&_input]:h-10 movel:[&_select]:h-10"
           acoes={
             <>
               {periodo}
+              {situacaoAVista}
               {filtros.correlacao && (
                 <button type="button" onClick={() => mudar({ correlacao: "" })} className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40">
                   <Selo tom="marca">Mesma correlação · limpar</Selo>
@@ -231,38 +249,7 @@ export function TelaLogs({ consultar, podeExportar, carregarUsuarios, hoje: hoje
               )}
             </>
           }
-        >
-          {carregarUsuarios && (
-            <ComboBox
-              valor={filtros.usuarioId}
-              opcoes={[{ valor: "", rotulo: "Todos os usuários" }, ...usuarios]}
-              onChange={(usuarioId) => mudar({ usuarioId })}
-              placeholder="Todos os usuários"
-              aria-label="Filtrar por usuário"
-              className="w-60 [&_input]:rounded-full"
-            />
-          )}
-          <select aria-label="Filtrar por nível" value={filtros.nivel} onChange={(e) => mudar({ nivel: e.target.value })} className={filterControlClass}>
-            <option value="">Todos os níveis</option>
-            {Object.entries(ROTULO_NIVEL).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
-          </select>
-          <select aria-label="Filtrar por resultado" value={filtros.resultado} onChange={(e) => mudar({ resultado: e.target.value })} className={filterControlClass}>
-            <option value="">Todos os resultados</option>
-            {Object.entries(ROTULO_RESULTADO).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
-          </select>
-          <select aria-label="Filtrar por origem" value={filtros.origem} onChange={(e) => mudar({ origem: e.target.value })} className={filterControlClass}>
-            <option value="">Todas as origens</option>
-            {Object.entries(ROTULO_ORIGEM_LOG).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
-          </select>
-          <ComboBox
-            valor={filtros.tela}
-            opcoes={[{ valor: "", rotulo: "Todas as telas" }, ...opcoesTela]}
-            onChange={(tela) => mudar({ tela })}
-            placeholder="Todas as telas"
-            aria-label="Filtrar por tela"
-            className="w-56 [&_input]:rounded-full"
-          />
-        </BarraFiltros>
+        />
 
         {resposta?.reserva && (
           <AvisoEmLinha tom="info" className="mx-4 mb-3">
@@ -300,6 +287,10 @@ export function TelaLogs({ consultar, podeExportar, carregarUsuarios, hoje: hoje
             onAbrir={setAberto}
             onAlternarOrdem={() => mudar({ ordem: filtros.ordem === "em_desc" ? "em_asc" : "em_desc" })}
             onPagina={(pagina) => setFiltros((f) => ({ ...f, pagina }))}
+            filtros={filtros}
+            // Escolha no funil é filtro como outro qualquer: volta para a página 1.
+            onFiltro={(filtro, valor) => mudar({ [filtro]: valor })}
+            usuarios={carregarUsuarios ? usuarios : undefined}
           />
         )}
       </PainelDosLogs>
