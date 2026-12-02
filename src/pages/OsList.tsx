@@ -1,24 +1,44 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { usePreferencia, umDe } from "@/hooks/usePreferencia";
 import { valorDaContratacao } from "@/domain/contratacaoOs";
 import { useNavigate } from "react-router-dom";
+import { FileText, Search } from "lucide-react";
 import { PageShell } from "@/components/layout/AppLayout";
-import { Card, Badge, Table, THead, Tr, Td, Input, EmptyState, AvisoErro, ThOrd, useOrdenacao, tomStatusOs } from "@/components/ui";
-import { IcSearch } from "@/components/icons";
+import { Card, Badge, Button, Table, Tr, Td, AvisoErro, TopoFixoDaLista, tomStatusOs } from "@/components/ui";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { FilterPills } from "@/components/padrao/FilterPills";
+import { EsqueletoTabela } from "@/components/padrao/EsqueletoTabela";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { CabecalhoDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
+import { filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
+import { COLUNA_ID, GRUDE_LISTA, valorId } from "@/components/listas/celulas";
+import { useFiltrosDeColunaGuardados, useOrdenacaoGuardada } from "@/hooks/useListaGuardada";
 import { repo } from "@/data";
 import { useAsync } from "@/hooks/useAsync";
-import { brl, cx } from "@/lib/format";
-import { ThId, TdId, NomeComPendencia } from "@/components/ColunaPendencias";
+import { brl } from "@/lib/format";
+import { TdId, NomeComPendencia } from "@/components/ColunaPendencias";
 import { areaComAOs } from "@/domain/faseOs";
 import { useLoteOs } from "@/components/LoteOs";
-import { ThItensOs, TdItensOs } from "@/components/ColunaItensOs";
+import { COLUNA_ITENS_OS, TdItensOs } from "@/components/ColunaItensOs";
 import { itensDaOs } from "@/domain/os";
 import { useMinhasPendencias } from "@/store/pendencias";
 import { useAuth } from "@/store/auth";
 import { rotuloNumeroEc } from "@/domain/calc";
+import type { Os } from "@/data/types";
 
 /** Os mesmos filtros da lista de ECs e da aba OS do projeto (29/09/2026). */
 type Filtro = "todas" | "Ativa" | "Emitida" | "Arquivada";
+const FILTROS: { value: Filtro; label: string }[] = [
+  { value: "todas", label: "Todas" },
+  { value: "Ativa", label: "Ativa" },
+  { value: "Emitida", label: "Emitida" },
+  { value: "Arquivada", label: "Arquivada" },
+];
+
+/** Desempate estável: número da OS e id — colunas com o mesmo empate desenham a mesma ordem. */
+const desempate = (a: Os, b: Os) =>
+  a.numero.localeCompare(b.numero, "pt-BR", { numeric: true }) || a.id.localeCompare(b.id);
 
 export function OsList() {
   const navigate = useNavigate();
@@ -28,12 +48,61 @@ export function OsList() {
   // lista). Falha em silêncio: sem elas o atalho some, a lista continua.
   const { data: ecs } = useAsync(() => repo.ecs.listar().catch(() => []), []);
   const [busca, setBusca] = useState("");
-  // O filtro de status fica guardado para o usuário (ver `usePreferencia`).
+  const buscaAdiada = useDeferredValue(busca);
+  // O filtro de status, os funis e a ordenação ficam guardados para o usuário (ver `usePreferencia`).
   const [filtro, setFiltro] = usePreferencia<Filtro>("oss.filtro", "todas", umDe(["todas", "Ativa", "Emitida", "Arquivada"] as const));
   const { porOs } = useMinhasPendencias();
 
-  const filtrados = useMemo(() => {
-    const q = busca.trim().toLowerCase();
+  /** Itens da EC que cada OS consolida — conteúdo da caixinha do "olhinho". */
+  const itensPorOs = useMemo(() => {
+    const mapa: Record<string, ReturnType<typeof itensDaOs>> = {};
+    for (const o of data ?? []) mapa[o.id] = itensDaOs(o, ecs ?? []);
+    return mapa;
+  }, [data, ecs]);
+
+  /**
+   * As colunas de DADO, para desenhar, ordenar e filtrar. O ID é a primeira (decisão da main,
+   * 27/11/2026) e o balão de pendência mora no canto do número da OS. A coluna de seleção em
+   * lote (só para quem pode) entra na frente delas mais abaixo, porque o hook do lote precisa da
+   * lista já ordenada.
+   */
+  const colunasDeDados: (ColunaDeLista | false)[] = [
+    COLUNA_ID,
+    { rotulo: "OS", chave: "numero", tipo: "natural" },
+    // Sem rótulo: é o atalho para ver os itens, não uma coluna de dado.
+    COLUNA_ITENS_OS,
+    { rotulo: "Fornecedor", chave: "fornecedor", tipo: "texto" },
+    { rotulo: "EC", chave: "ec", tipo: "natural" },
+    { rotulo: "Modalidade", chave: "modalidade", tipo: "texto" },
+    verFinanceiro && { rotulo: "Valor OS", chave: "valor", tipo: "numero", classe: "text-right", formatarFiltro: (v) => brl(Number(v)) },
+    // "Está com": a área em que a OS está parada no andamento — não é o status.
+    { rotulo: "Está com", chave: "estaCom", tipo: "texto", classe: "whitespace-nowrap" },
+    { rotulo: "Status", chave: "status", tipo: "texto", classe: "text-center" },
+  ];
+
+  const valoresOrdem: Record<string, (o: Os) => ValorOrdenavel> = {
+    id: (o) => valorId(o.codigo),
+    numero: (o) => o.numero,
+    fornecedor: (o) => o.fornecedor.razaoSocial,
+    ec: (o) => o.ecNumero,
+    modalidade: (o) => o.modalidade,
+    // "a definir" (zero) é o vazio: vai para o fim nos dois sentidos.
+    valor: (o) => valorDaContratacao(o.itens ?? []) || null,
+    estaCom: (o) => areaComAOs(o),
+    status: (o) => o.status,
+  };
+  const valoresFiltro: ExtratoresDeFiltro<Os> = {
+    ...valoresOrdem,
+    // O painel do funil mostra a EC como a tela escreve.
+    ec: (o) => rotuloNumeroEc(o.ecNumero),
+  };
+  const filtrosColuna = useFiltrosDeColunaGuardados("oss", Object.keys(valoresFiltro));
+  // Mesma ordem padrão da main: pelo número da OS, A→Z.
+  const { ordem, ordenarPor } = useOrdenacaoGuardada("oss", { chave: "numero", sentido: "asc" });
+
+  /** A lista depois da busca e das pílulas — é dela que o painel de cada coluna tira os valores. */
+  const base = useMemo(() => {
+    const q = buscaAdiada.trim().toLowerCase();
     return (data ?? [])
       .filter((o) => filtro === "todas" || o.status === filtro)
       .filter((o) =>
@@ -44,86 +113,71 @@ export function OsList() {
               .toLowerCase()
               .includes(q)
       );
-  }, [data, busca, filtro]);
+  }, [data, buscaAdiada, filtro]);
 
-  /** Itens da EC que cada OS consolida — conteúdo da caixinha do "olhinho". */
-  const itensPorOs = useMemo(() => {
-    const mapa: Record<string, ReturnType<typeof itensDaOs>> = {};
-    for (const o of data ?? []) mapa[o.id] = itensDaOs(o, ecs ?? []);
-    return mapa;
-  }, [data, ecs]);
-
-  const { ordem, ordenarPor, ordenados: lista } = useOrdenacao(
-    filtrados,
-    {
-      id: (o) => o.codigo ?? 0,
-      numero: (o) => o.numero,
-      fornecedor: (o) => o.fornecedor.razaoSocial,
-      ec: (o) => o.ecNumero,
-      modalidade: (o) => o.modalidade,
-      valor: (o) => valorDaContratacao(o.itens ?? []),
-      estaCom: (o) => areaComAOs(o) ?? "￿",
-      status: (o) => o.status,
-    },
-    { col: "numero", dir: "asc" },
-    "oss"
-  );
+  const lista = ordenarPorColuna(filtrarPorColunas(base, filtrosColuna.filtros, valoresFiltro), colunasDeDados, ordem, valoresOrdem, desempate);
   const lote = useLoteOs(lista, reload);
+  const colunas: (ColunaDeLista | false)[] = [lote.colunaSelecao ?? false, ...colunasDeDados];
+
+  /** O "Limpar filtros" do estado vazio limpa TUDO: busca, pílula e filtros de coluna. */
+  function limparTudo() {
+    setBusca("");
+    setFiltro("todas");
+    filtrosColuna.limpar();
+  }
 
   return (
     <PageShell title="Ordens de Serviço" subtitle="OSs geradas a partir das estimativas, consolidadas por fornecedor.">
       <Card padded={false}>
-        <div className="p-4 border-b border-border-soft flex items-center gap-3 flex-wrap">
-          <div className="relative max-w-md flex-1 min-w-[220px]">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"><IcSearch width={16} height={16} /></span>
-            <Input
-              className="!h-10 pl-9"
-              placeholder="Buscar por número, fornecedor, CNPJ, EC…"
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-            />
-          </div>
-          <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filtrar OSs">
-            {([["todas", "Todas"], ["Ativa", "Ativa"], ["Emitida", "Emitida"], ["Arquivada", "Arquivada"]] as const).map(([valor, rotulo]) => (
-              <button
-                key={valor}
-                type="button"
-                aria-pressed={filtro === valor}
-                onClick={() => setFiltro(valor)}
-                className={cx(
-                  "h-8 rounded-pill px-3 text-[12.5px] font-bold transition-colors",
-                  filtro === valor ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-[#F1F2F5] hover:text-ink"
-                )}
-              >
-                {rotulo}
-              </button>
-            ))}
-          </div>
-        </div>
-        {/* Ações em lote do Back-office: aparece quando há OS marcada (ver `LoteOs`). */}
-        {lote.barra}
+        {/* Topo congelado (filtros e barra de lote): os nomes das colunas grudam logo abaixo. */}
+        <TopoFixoDaLista>
+          {/* Barra de filtros do padrão: situação em pílulas, contagem e busca; sem botão
+              "Filtros" — o funil de cada coluna filtra, e a barra mostra "Limpar filtros (N)". */}
+          <BarraFiltros
+            busca={busca}
+            onBusca={setBusca}
+            placeholderBusca="Buscar por número, fornecedor, CNPJ, EC…"
+            larguraBusca="w-80"
+            contagem={loading || error ? undefined : `${lista.length} OS(s)`}
+            acoes={<FilterPills value={filtro} options={FILTROS} onChange={setFiltro} ariaLabel="Filtrar OSs" />}
+            filtrosDeColuna={filtrosColuna.ativos}
+            onLimpar={filtrosColuna.limpar}
+            className="border-b border-border-soft movel:[&_input]:h-10"
+          />
+          {/* Ações em lote do Back-office: aparece quando há OS marcada (ver `LoteOs`). */}
+          {lote.barra}
+        </TopoFixoDaLista>
         {error ? (
           <AvisoErro erro={error} oQue="as OSs" onTentarDeNovo={reload} />
         ) : loading ? (
-          <div className="p-8 text-ink-3 text-sm">Carregando…</div>
+          <EsqueletoTabela
+            colunas={colunas.filter((c): c is ColunaDeLista => Boolean(c)).map((c) => c.rotulo)}
+            rotulo="Carregando as OSs…"
+          />
         ) : lista.length === 0 ? (
-          <EmptyState title="Nenhuma OS" hint="Gere OSs a partir das linhas de uma EC." />
+          (data?.length ?? 0) === 0 ? (
+            <EstadoVazio semCartao icone={FileText} titulo="Nenhuma OS" descricao="Gere OSs a partir das linhas de uma EC." />
+          ) : (
+            <EstadoVazio
+              semCartao
+              icone={Search}
+              titulo="Nenhuma OS encontrada."
+              descricao="Nenhuma OS com essa situação, esses filtros ou essa busca."
+              acao={<Button variant="secondary" onClick={limparTudo}>Limpar filtros</Button>}
+            />
+          )
         ) : (
           <Table>
-            <THead>
-              {lote.thSelecao}
-              <ThId col="id" ordem={ordem} onSort={ordenarPor} />
-              <ThOrd col="numero" ordem={ordem} onSort={ordenarPor}>OS</ThOrd>
-              {/* Sem rótulo: é o atalho para ver os itens, não uma coluna de dado. */}
-              <ThItensOs />
-              <ThOrd col="fornecedor" ordem={ordem} onSort={ordenarPor}>Fornecedor</ThOrd>
-              <ThOrd col="ec" ordem={ordem} onSort={ordenarPor}>EC</ThOrd>
-              <ThOrd col="modalidade" ordem={ordem} onSort={ordenarPor}>Modalidade</ThOrd>
-              {verFinanceiro && <ThOrd col="valor" align="right" ordem={ordem} onSort={ordenarPor}>Valor OS</ThOrd>}
-              {/* "Está com": a área em que a OS está parada no andamento — não é o status. */}
-              <ThOrd col="estaCom" className="whitespace-nowrap" ordem={ordem} onSort={ordenarPor}>Está com</ThOrd>
-              <ThOrd col="status" align="center" ordem={ordem} onSort={ordenarPor}>Status</ThOrd>
-            </THead>
+            <CabecalhoDeColuna
+              colunas={colunas}
+              ordem={ordem}
+              onOrdenar={ordenarPor}
+              itens={base}
+              valoresFiltro={valoresFiltro}
+              filtros={filtrosColuna.filtros}
+              onFiltros={filtrosColuna.setFiltros}
+              className={GRUDE_LISTA}
+            />
             <tbody>
               {lista.map((o) => (
                 <Tr key={o.id} onClick={() => navigate(`/ordens/${o.id}`)}>
@@ -134,10 +188,10 @@ export function OsList() {
                   </Td>
                   <TdItensOs itens={itensPorOs[o.id] ?? []} />
                   <Td>{o.fornecedor.razaoSocial}</Td>
-                  <Td className="text-[12.5px] text-ink-2">{rotuloNumeroEc(o.ecNumero)}</Td>
+                  <Td className="text-xs text-ink-2">{rotuloNumeroEc(o.ecNumero)}</Td>
                   <Td>{o.modalidade || "—"}</Td>
-                  {verFinanceiro && <Td align="right" className="font-display font-bold">{valorDaContratacao(o.itens ?? []) ? brl(valorDaContratacao(o.itens ?? [])) : "a definir"}</Td>}
-                  <Td className="text-[12.5px] whitespace-nowrap">
+                  {verFinanceiro && <Td align="right" className="font-bold tabular-nums">{valorDaContratacao(o.itens ?? []) ? brl(valorDaContratacao(o.itens ?? [])) : "a definir"}</Td>}
+                  <Td className="text-xs whitespace-nowrap">
                     {areaComAOs(o) ? <span className="font-bold text-ink">{areaComAOs(o)}</span> : <span className="text-ink-3" title="A OS não está mais em andamento">—</span>}
                   </Td>
                   <Td align="center"><Badge tom={tomStatusOs[o.status]}>{o.status}</Badge></Td>

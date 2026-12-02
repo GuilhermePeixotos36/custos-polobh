@@ -14,13 +14,14 @@
  * caminho próprio (comentar não é editar o documento); a OS acumula no
  * formulário e vai junto do "Salvar".
  */
-import { Card } from "@/components/ui";
 import { ObservacoesThread } from "@/components/ObservacoesPopup";
 import { NotifDot } from "@/components/NotifDot";
 import type { Observacao } from "@/data/types";
 
 /**
- * UMA LINHA SÓ (26/11/2026): o balão laranja e "Adicionar Observação".
+ * UMA LINHA SÓ (26/11/2026): o balão laranja e "Adicionar Observação". Desenhada como uma faixa
+ * suave, e não como um `Card`: ela mora DENTRO do painel da aba (ou da EC/OS), e cartão dentro de
+ * cartão punha borda dupla na lateral.
  *
  * O card tinha título, um parágrafo explicando o campo e outro dizendo que a
  * conversa é interna — três linhas de texto, em toda tela, para apresentar um
@@ -46,7 +47,7 @@ export function CardConversa({
   ancoraDom?: string;
 }) {
   return (
-    <Card padded={false} className="relative px-4 py-2.5 md:px-5">
+    <div className="relative rounded-lg border border-border-soft bg-muted/40 px-4 py-2.5 md:px-5">
       <div id={ancoraDom}>
         <ObservacoesThread
           className="!border-t-0 !px-0 !py-0"
@@ -61,6 +62,6 @@ export function CardConversa({
           <NotifDot n={minhas} inline title={`${minhas} pendência(s) sua(s) nesta conversa`} />
         </span>
       )}
-    </Card>
+    </div>
   );
 }

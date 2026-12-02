@@ -15,7 +15,8 @@
  * estão em `domain/loteOs`.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { Button, Th, Td } from "@/components/ui";
+import { Button, Td } from "@/components/ui";
+import type { ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
 import { IcTrash } from "@/components/icons";
 import { repo } from "@/data";
 import { confirmar } from "@/store/confirm";
@@ -155,18 +156,27 @@ export function useLoteOs(visiveis: Os[], aoConcluir: () => void) {
     fim();
   }
 
-  const thSelecao: ReactNode = ativo ? (
-    <Th className={LARGURA}>
-      <input
-        type="checkbox"
-        checked={todasMarcadas}
-        onChange={(e) => alternarTodas(e.target.checked)}
-        aria-label="Selecionar todas as OS da lista"
-        title="Selecionar todas"
-        className="h-4 w-4 accent-[#F2820D] align-middle"
-      />
-    </Th>
-  ) : null;
+  /**
+   * A coluna de seleção para o `CabecalhoDeColuna`: um controle, não um dado — sem `chave`, não
+   * ordena nem filtra (ordenar por "está marcada" embaralharia a lista debaixo de quem marca).
+   * Vem `null` para quem não tem permissão; a tela a põe na frente das colunas com `colunaSelecao`.
+   */
+  const colunaSelecao: ColunaDeLista | null = ativo
+    ? {
+        rotulo: "Selecionar",
+        classe: LARGURA,
+        conteudo: (
+          <input
+            type="checkbox"
+            checked={todasMarcadas}
+            onChange={(e) => alternarTodas(e.target.checked)}
+            aria-label="Selecionar todas as OS da lista"
+            title="Selecionar todas"
+            className="h-4 w-4 accent-brand align-middle"
+          />
+        ),
+      }
+    : null;
 
   const tdSelecao = (o: Os): ReactNode =>
     ativo ? (
@@ -178,7 +188,7 @@ export function useLoteOs(visiveis: Os[], aoConcluir: () => void) {
             checked={selecionadas.has(o.id)}
             onChange={(e) => alternar(o.id, e.target.checked)}
             aria-label={`Selecionar a OS ${o.numero}`}
-            className="h-4 w-4 accent-[#F2820D] align-middle"
+            className="h-4 w-4 accent-brand align-middle"
           />
         </span>
       </Td>
@@ -187,22 +197,22 @@ export function useLoteOs(visiveis: Os[], aoConcluir: () => void) {
   const barra: ReactNode =
     ativo && marcadas.length > 0 ? (
       <div className="flex min-h-[52px] items-center gap-x-4 gap-y-2 flex-wrap border-y border-primary bg-primary-soft px-4 py-2">
-        <span className="inline-flex items-center gap-2 text-[13px] font-extrabold text-primary-dark">
+        <span className="inline-flex items-center gap-2 text-sm font-bold text-primary-dark">
           <span className="tabular-nums">
             {marcadas.length} {marcadas.length === 1 ? "selecionada" : "selecionadas"}
           </span>
           <button
             type="button"
             onClick={() => setSelecionadas(new Set())}
-            className="rounded px-1 text-[12.5px] font-bold text-ink-2 underline decoration-dotted underline-offset-2 hover:text-ink input-focus"
+            className="rounded px-1 text-xs font-bold text-ink-2 underline decoration-dotted underline-offset-2 hover:text-ink input-focus"
           >
             limpar
           </button>
         </span>
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           {podeStatus && (
-            <span className={cx("inline-flex h-9 items-stretch overflow-hidden rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface focus-within:border-primary", ocupado && "opacity-60")}>
-              <span className="flex items-center border-r-[1.5px] border-[#D6D9E0] bg-[#FAFAFB] px-2.5 text-[11px] font-extrabold uppercase tracking-[0.08em] text-ink-3">
+            <span className={cx("inline-flex h-9 items-stretch overflow-hidden rounded-btn border-[1.5px] border-input bg-surface focus-within:border-primary", ocupado && "opacity-60")}>
+              <span className="flex items-center border-r-[1.5px] border-input bg-muted/40 px-2.5 text-xs font-semibold text-muted-foreground">
                 Status
               </span>
               <select
@@ -210,7 +220,7 @@ export function useLoteOs(visiveis: Os[], aoConcluir: () => void) {
                 disabled={ocupado}
                 onChange={(e) => e.target.value && void mudarStatus(e.target.value as StatusDaOs)}
                 aria-label="Mudar o status das OS selecionadas"
-                className="h-full cursor-pointer appearance-none bg-transparent bg-no-repeat pl-2.5 pr-8 text-[13px] font-bold text-ink outline-none"
+                className="h-full cursor-pointer appearance-none bg-transparent bg-no-repeat pl-2.5 pr-8 text-sm font-bold text-ink outline-none"
                 style={{ backgroundImage: SETA_LISTA, backgroundPosition: "right 10px center" }}
               >
                 <option value="">Mudar para…</option>
@@ -230,5 +240,5 @@ export function useLoteOs(visiveis: Os[], aoConcluir: () => void) {
       </div>
     ) : null;
 
-  return { ativo, thSelecao, tdSelecao, barra };
+  return { ativo, colunaSelecao, tdSelecao, barra };
 }

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePreferencia, umDe } from "@/hooks/usePreferencia";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
 import { textoDoQueFalta, validarEndereco } from "@/domain/endereco";
@@ -8,20 +7,24 @@ import { PageShell } from "@/components/layout/AppLayout";
 import { BarraProjeto } from "@/components/layout/BarraSecao";
 import { NAV_PROJETO } from "@/components/layout/nav";
 import {
-  Card, CardTitle, Button, Field, Input, Label, TelefoneInput, Select, Badge,
-  Table, THead, Tr, Td, EmptyState, ThOrd, useOrdenacao, tomStatusOs, type Tom,
+  Button, Field, Input, Label, TelefoneInput, Select, Badge,
+  EmptyState, type Tom,
   CarregandoTela,
-  TopoFixoDaLista,
 } from "@/components/ui";
-import { IcPlus, IcBack, IcDownload, IcSearch, IcTrash, IcEye, IcEyeOff, IcDoc, IcCopy, IcCalendar, IcPencil } from "@/components/icons";
+import { SecaoPainel, CabecalhoSecao } from "@/components/padrao/SecaoPainel";
+import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
+import { Selo } from "@/components/padrao/Selo";
+import { JanelaModal } from "@/components/padrao/JanelaModal";
+import { CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
+import { ListaEcsDoProjeto } from "@/components/listas/ListaEcsDoProjeto";
+import { ListaOssDoProjeto } from "@/components/listas/ListaOssDoProjeto";
+import { ListaDadosUteis } from "@/components/listas/ListaDadosUteis";
+import { IcPlus, IcBack, IcDownload, IcSearch, IcTrash, IcEye, IcEyeOff, IcDoc, IcCopy, IcPencil } from "@/components/icons";
 import { RichTextField } from "@/components/RichTextField";
 import { InscricaoMunicipalInput } from "@/components/InscricaoMunicipalInput";
 import { TextosJaUsados } from "@/components/TextosJaUsados";
 import { TimelineConsolidada, type ItemConsolidado } from "@/components/Timeline";
 import { NavegadorPendencias } from "@/components/NavegadorPendencias";
-import { ThId, TdId, NomeComPendencia } from "@/components/ColunaPendencias";
-import { useLoteOs } from "@/components/LoteOs";
-import { areaComAOs } from "@/domain/faseOs";
 import { NotifDot } from "@/components/NotifDot";
 import { MoverSetas, moverNaLista } from "@/components/MoverSetas";
 import { ListaArrastavel, ItemArrastavel } from "@/components/ListaArrastavel";
@@ -61,13 +64,11 @@ import {
 } from "@/domain/mudancasEvento";
 import { ABAS_COM_CONVERSA } from "@/data/types";
 import { nomeCurtoFornecedor } from "@/domain/fornecedor";
-import type { AbaComConversa, Cliente, Ec, Observacao, Projeto, ProjetoInfo, StatusOsDoc, StatusProjeto } from "@/data/types";
+import type { AbaComConversa, Cliente, Ec, Observacao, Projeto, ProjetoInfo, StatusProjeto } from "@/data/types";
 import { ancoraConversaAba, ancoraProjetoSemEc, ancoraProjetoSemPastaDropbox, pendenciasDaTela, type Pendencia } from "@/domain/pendencias";
 import { CardConversa } from "@/components/CardConversa";
-import { ancoraFornecedorUtil } from "@/domain/dadosUteis";
-import { situacaoEc, ROTULO_SITUACAO_EC, TOM_SITUACAO_EC } from "@/domain/ec";
-import { itensDaOs, osIncentivada } from "@/domain/os";
-import { ThItensOs, TdItensOs } from "@/components/ColunaItensOs";
+import { situacaoEc, ROTULO_SITUACAO_EC } from "@/domain/ec";
+import { osIncentivada } from "@/domain/os";
 import { CredenciamentoProjeto } from "@/components/CredenciamentoProjeto";
 import { dadosUteisDosFornecedores } from "@/domain/dadosUteis";
 import { EnvioCronograma } from "@/components/EnvioCronograma";
@@ -199,10 +200,8 @@ export function ProjetoDetail() {
   }, [trava.travado, trava.aviso, editando, novo]);
   /** Diferenças a repercutir em EC/OS depois de salvar (ver RepercutirMudancasModal). */
   const [repercussao, setRepercussao] = useState<{ mudancas: MudancaEvento[]; atual: SnapshotEvento } | null>(null);
-  // Os filtros das abas EC e OS ficam guardados para o usuário (ver `usePreferencia`).
-  const [filtroEc, setFiltroEc] = usePreferencia<"todas" | "ativas" | "arquivadas">("projeto.ecs.filtro", "todas", umDe(["todas", "ativas", "arquivadas"] as const));
-  /** Mesmo filtro da EC, agora também na lista de OSs do projeto (15/09/2026). */
-  const [filtroOs, setFiltroOs] = usePreferencia<"todas" | StatusOsDoc>("projeto.oss.filtro", "todas", umDe(["todas", "Ativa", "Emitida", "Arquivada"] as const));
+  // Os filtros (pílulas), os funis e a ordem das listas das abas EC, OS e Dados Úteis ficam guardados
+  // para o usuário dentro de cada lista (ver `components/listas`, e `usePreferencia`).
   const [cnpjLoading, setCnpjLoading] = useState(false);
   const [cnpjMsg, setCnpjMsg] = useState("");
   const [cnpjFoco, setCnpjFoco] = useState(false);
@@ -242,11 +241,6 @@ export function ProjetoDetail() {
         .sort((a, b) => Number(b.ativa) - Number(a.ativa) || b.versao - a.versao),
     [ecsAll, id]
   );
-  const ecsFiltradas = useMemo(
-    () => ecsDoProjeto.filter((ec) => filtroEc === "todas" || (filtroEc === "ativas" ? ec.ativa : !ec.ativa)),
-    [ecsDoProjeto, filtroEc]
-  );
-
   const ecIds = useMemo(() => new Set(ecsDoProjeto.map((e) => e.id)), [ecsDoProjeto]);
   const ossDoProjeto = useMemo(() => (ossAll ?? []).filter((o) => ecIds.has(o.ecId)), [ossAll, ecIds]);
   /**
@@ -260,20 +254,6 @@ export function ProjetoDetail() {
     p.info.modalidade === "Cultural" ||
     ossDoProjeto.some((o) => o.status !== "Arquivada" && osIncentivada(o)) ||
     !!(p.info.projetoIncentivado || p.info.codigoProjetoIncentivado || p.info.leiIncentivo);
-  const ossFiltradas = useMemo(
-    () => ossDoProjeto.filter((os) => filtroOs === "todas" || os.status === filtroOs),
-    [ossDoProjeto, filtroOs]
-  );
-  /**
-   * Itens da EC que cada OS consolida — o conteúdo da caixinha do "olhinho" na
-   * lista de OSs. Calculado uma vez para todas, e não por linha: a busca é na
-   * lista inteira de ECs.
-   */
-  const itensPorOs = useMemo(() => {
-    const mapa: Record<string, ReturnType<typeof itensDaOs>> = {};
-    for (const o of ossDoProjeto) mapa[o.id] = itensDaOs(o, ecsAll ?? []);
-    return mapa;
-  }, [ossDoProjeto, ecsAll]);
   const statusExibido = useMemo(() => statusProjetoAutomatico(p, ecsDoProjeto), [p, ecsDoProjeto]);
   /** Dias desde o fim do evento — alimenta o lembrete de arquivar (ver abaixo). */
   const diasDesdeOEvento = useMemo(() => eventoEncerradoHaDias(p), [p]);
@@ -322,48 +302,6 @@ export function ProjetoDetail() {
   const fornecedores = useMemo(
     () => dadosUteisDosFornecedores(ossDoProjeto, ecsAll ?? []),
     [ossDoProjeto, ecsAll]
-  );
-
-  // Ordenação de todas as listagens desta tela — mesmo mecanismo da lista de Projetos.
-  const ecsOrdenadas = useOrdenacao(
-    ecsFiltradas,
-    {
-      id: (e) => e.codigo ?? 0,
-      titulo: (e) => tituloEc(e),
-      // Booleano em vez do rótulo: ordenado por texto, "Arquivada" viria antes de
-      // "Ativa". Como booleano, a EC ativa é sempre a primeira.
-      status: (e) => e.ativa,
-    },
-    // Padrão = ativa no topo; dentro do mesmo status, a ordenação estável preserva
-    // a da lista de origem (versão mais nova primeiro).
-    { col: "status", dir: "asc" },
-    "projeto.ecs"
-  );
-  const ossOrdenadas = useOrdenacao(
-    ossFiltradas,
-    {
-      id: (o) => o.codigo ?? 0,
-      numero: (o) => o.numero,
-      fornecedor: (o) => nomeCurtoFornecedor(o.fornecedor),
-      estaCom: (o) => areaComAOs(o) ?? "￿",
-      status: (o) => o.status,
-    },
-    { col: "numero", dir: "asc" },
-    "projeto.oss"
-  );
-  /** Ações em lote do Back-office na aba OS (ver `LoteOs`). */
-  const loteOs = useLoteOs(ossOrdenadas.ordenados, recarregarOss);
-  const fornecedoresOrdenados = useOrdenacao(
-    fornecedores,
-    {
-      fornecedor: (f) => f.fornecedor,
-      itens: (f) => f.itens.join(", "),
-      contato: (f) => f.contato,
-      telefone: (f) => f.telefone,
-      email: (f) => f.email,
-    },
-    { col: "fornecedor", dir: "asc" },
-    "projeto.fornecedores"
   );
 
   // Linhas do cronograma (uma por etapa da OS, com Data e Horário próprios).
@@ -866,6 +804,9 @@ export function ProjetoDetail() {
       title={novo ? "Novo projeto" : p.nome || "Projeto"}
       titleAdornment={!novo ? <Badge tom={tomStatusProjeto[statusExibido]}>{statusExibido}</Badge> : undefined}
       legenda={!novo ? <LegendaProjeto info={p.info} /> : undefined}
+      // As seções de cada aba trazem o próprio respiro: as tabelas vão de ponta a ponta do
+      // painel, sem outro cartão em volta.
+      painelSemRecuo
       // Grudam junto com o título (ver PageShell): o projeto é uma tela longa, e
       // era preciso voltar ao topo só para salvar.
       acoes={
@@ -874,7 +815,10 @@ export function ProjetoDetail() {
             <IcBack width={16} height={16} /> Voltar
           </button>
           {(aba === "dados" || novo) && podeEditarProjeto && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* "Modo leitura" (15/09/2026) era uma faixa inteira no alto da aba para dizer o que
+                  o botão ao lado já diz; virou um selo aqui. */}
+              {!novo && !editando && <Selo tom="cinza">Modo leitura</Selo>}
               {!novo && statusExibido !== "Arquivado" && !editando && (
                 <Button variant="secondary" size="sm" onClick={arquivarProjeto}>Arquivar projeto</Button>
               )}
@@ -935,7 +879,7 @@ export function ProjetoDetail() {
       {/* No CHECK-LIST o card vai DENTRO do topo congelado da lista (27/11/2026) —
           ver `cardDaConversa`, entregue ao painel mais abaixo. */}
       {!novo && aba !== "checklist" && (ABAS_COM_CONVERSA as readonly string[]).includes(aba) && (
-        <div className="mb-4">{cardDaConversa}</div>
+        <div className="px-5 pt-5">{cardDaConversa}</div>
       )}
 
       {/* O LEMBRETE QUE SUBSTITUI O "CONCLUÍDO" (15/09/2026).
@@ -944,18 +888,26 @@ export function ProjetoDetail() {
           que sem ele o projeto ficaria ativo para sempre. Então o sistema
           lembra, e quem decide é quem sabe se ainda falta alguma coisa. */}
       {!novo && aba === "dados" && diasDesdeOEvento !== null && diasDesdeOEvento >= 7 && statusExibido === "Ativo" && podeEditarProjeto && (
-        <div className="mb-4 flex items-center gap-3 flex-wrap rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-[13px] text-ink">
-          <span>
-            O evento terminou há <b>{diasDesdeOEvento} dias</b> e o projeto continua ativo — ele segue cobrando
-            pendências da equipe. Se não há mais nota, acerto ou pagamento em aberto, arquive-o.
-          </span>
-          <Button size="sm" variant="secondary" className="ml-auto" onClick={arquivarProjeto}>
-            Arquivar projeto
-          </Button>
+        <div className="px-5 pt-5">
+          <AvisoEmLinha tom="atencao">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm">
+                O evento terminou há <b>{diasDesdeOEvento} dias</b> e o projeto continua ativo — ele segue cobrando
+                pendências da equipe. Se não há mais nota, acerto ou pagamento em aberto, arquive-o.
+              </span>
+              <Button size="sm" variant="secondary" onClick={arquivarProjeto}>
+                Arquivar projeto
+              </Button>
+            </div>
+          </AvisoEmLinha>
         </div>
       )}
 
-      {aba === "dados" && <AvisoTravaEdicao trava={trava} />}
+      {aba === "dados" && !!trava.aviso && (
+        <div className="px-5 pt-5">
+          <AvisoTravaEdicao trava={trava} className="mb-0" />
+        </div>
+      )}
 
       {aba === "dados" && (
         /*
@@ -966,33 +918,26 @@ export function ProjetoDetail() {
          */
         <fieldset
           disabled={!editando}
-          className={cx("space-y-4 min-w-0", !editando && "[&_button:disabled]:opacity-50 [&_button:disabled]:cursor-default")}
+          className={cx("min-w-0", !editando && "[&_button:disabled]:opacity-50 [&_button:disabled]:cursor-default")}
         >
-          {!editando && podeEditarProjeto && (
-            <div className="flex items-center gap-2 rounded-card border border-border-soft bg-[#FBFBFC] px-4 py-2.5 text-[12.5px] text-ink-2">
-              <IcEye width={15} height={15} className="shrink-0 text-ink-3" />
-              {/* Só "Modo leitura" (15/09/2026): a explicação de três linhas
-                  dizia, toda vez, o que o botão ao lado já diz — e o que
-                  acontece com EC e OS emitidas agora é dito na hora certa, no
-                  alerta que aparece ao salvar. */}
-              <span>Modo leitura</span>
-            </div>
-          )}
-          <Card data-tour="projeto-cliente">
-              <CardTitle action={
-                <div className="flex items-center gap-2">
-                  {/* O "+" (27/11/2026): cadastra um cliente novo sem sair do projeto —
-                      o mesmo formulário da tela Cadastros; ao salvar, os dados entram aqui. */}
-                  {podeCadastrarCliente && (
-                    <Button variant="soft" size="sm" icon={<IcPlus width={15} height={15} />} onClick={() => setCadastrandoCliente(true)} title="Cadastrar um novo cliente sem sair do projeto">
-                      Novo cliente
-                    </Button>
-                  )}
-                  <Button variant="soft" size="sm" icon={<IcSearch width={15} height={15} />} onClick={() => consultarCnpjCliente()} disabled={cnpjLoading || !flags.consultaCnpj}>
-                    {cnpjLoading ? "Consultando…" : "Consultar CNPJ"}
+          <SecaoPainel
+            data-tour="projeto-cliente"
+            titulo="Cliente"
+            acoes={
+              <>
+                {/* O "+" (27/11/2026): cadastra um cliente novo sem sair do projeto —
+                    o mesmo formulário da tela Cadastros; ao salvar, os dados entram aqui. */}
+                {podeCadastrarCliente && (
+                  <Button variant="secondary" size="sm" icon={<IcPlus width={15} height={15} />} onClick={() => setCadastrandoCliente(true)} title="Cadastrar um novo cliente sem sair do projeto">
+                    Novo cliente
                   </Button>
-                </div>
-              }>Cliente</CardTitle>
+                )}
+                <Button variant="secondary" size="sm" icon={<IcSearch width={15} height={15} />} onClick={() => consultarCnpjCliente()} disabled={cnpjLoading || !flags.consultaCnpj}>
+                  {cnpjLoading ? "Consultando…" : "Consultar CNPJ"}
+                </Button>
+              </>
+            }
+          >
               {cadastrandoCliente && (
                 <FormularioCliente
                   inicial={{ ...clienteVazio(), cnpjCpf: p.cliente.id ? "" : p.cliente.cnpjCpf, nome: p.cliente.id ? "" : p.cliente.nome }}
@@ -1009,7 +954,7 @@ export function ProjetoDetail() {
                   }}
                 />
               )}
-              {cnpjMsg && <div className="mb-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{cnpjMsg}</div>}
+              {cnpjMsg && <AvisoEmLinha tom="info" className="mb-3">{cnpjMsg}</AvisoEmLinha>}
               <div className="grid sm:grid-cols-2 gap-4">
                 <Field label="CNPJ/CPF" obrigatorio>
                   <div className="relative">
@@ -1024,7 +969,7 @@ export function ProjetoDetail() {
                       placeholder="00.000.000/0000-00"
                     />
                     {cnpjFoco && sugestoesCliente.length > 0 && (
-                      <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-btn border border-border-soft bg-surface shadow-lg">
+                      <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-btn border border-border-soft bg-surface shadow-(--sombra-flutuante)">
                         {sugestoesCliente.map((c) => (
                           <button
                             key={c.id}
@@ -1034,7 +979,7 @@ export function ProjetoDetail() {
                             onClick={() => selecionarClienteArquivado(c)}
                           >
                             <div className="font-bold text-ink">{maskDoc(c.cnpjCpf)}</div>
-                            <div className="text-ink-2 text-[12.5px]">{c.nome || c.razaoSocial}</div>
+                            <div className="text-ink-2 text-xs">{c.nome || c.razaoSocial}</div>
                           </button>
                         ))}
                       </div>
@@ -1053,7 +998,7 @@ export function ProjetoDetail() {
                       autoComplete="off"
                     />
                     {nomeClienteFoco && sugestoesClientePorNome.length > 0 && (
-                      <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-btn border border-border-soft bg-surface shadow-lg">
+                      <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-btn border border-border-soft bg-surface shadow-(--sombra-flutuante)">
                         {sugestoesClientePorNome.map((c) => (
                           <button
                             key={c.id}
@@ -1063,7 +1008,7 @@ export function ProjetoDetail() {
                             onClick={() => selecionarClienteArquivado(c)}
                           >
                             <div className="font-bold text-ink">{c.nome || c.razaoSocial}</div>
-                            <div className="text-ink-2 text-[12.5px]">{[c.apelido, maskDoc(c.cnpjCpf)].filter(Boolean).join(" · ")}</div>
+                            <div className="text-ink-2 text-xs">{[c.apelido, maskDoc(c.cnpjCpf)].filter(Boolean).join(" · ")}</div>
                           </button>
                         ))}
                       </div>
@@ -1090,10 +1035,9 @@ export function ProjetoDetail() {
                 <Field label="Telefone do representante"><TelefoneInput value={p.cliente.representante.telefones} onChange={(v) => updCli({ representante: { ...p.cliente.representante, telefones: v } })} /></Field>
                 <Field label="E-mail do representante"><Input type="email" sugestoes={sugestoes.valores.representanteEmail} value={p.cliente.representante.email} onChange={(e) => updCli({ representante: { ...p.cliente.representante, email: e.target.value } })} /></Field>
               </div>
-          </Card>
+          </SecaoPainel>
 
-          <Card>
-            <CardTitle>Informações do projeto</CardTitle>
+          <SecaoPainel titulo="Informações do projeto">
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <Field label="Cliente (apelido)" obrigatorio><Input erro={chavesComErro.has("clienteAbreviado")} sugestoes={sugestoes.valores.clienteApelido} value={p.info.clienteAbreviado} onChange={(e) => updTituloParte({ clienteAbreviado: e.target.value })} placeholder="Ex.: ACME" /></Field>
               <Field label="Nome do projeto" obrigatorio><Input formato="titulo" erro={chavesComErro.has("nomeProjeto")} sugestoes={sugestoes.valores.nomeProjeto} value={p.info.nomeProjeto} onChange={(e) => updTituloParte({ nomeProjeto: e.target.value })} /></Field>
@@ -1139,12 +1083,12 @@ export function ProjetoDetail() {
                     placeholder="https://www.dropbox.com/scl/fo/…"
                   />
                   {/^https?:\/\//i.test(p.docsUrl) && (
-                    <a href={p.docsUrl} target="_blank" rel="noopener noreferrer" className="text-[12px] font-bold text-primary whitespace-nowrap hover:underline">
+                    <a href={p.docsUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-primary whitespace-nowrap hover:underline">
                       Abrir pasta
                     </a>
                   )}
                 </div>
-                <p className="mt-1 text-[11.5px] text-ink-3">
+                <p className="mt-1 text-2xs text-ink-3">
                   Os documentos gerados por este projeto (EC, OS, cronograma) serão salvos nesta pasta. Sem o link, nada é arquivado no Dropbox e o Produtor Responsável recebe uma pendência.
                 </p>
               </Field>
@@ -1165,26 +1109,26 @@ export function ProjetoDetail() {
                 </>
               )}
             </div>
-          </Card>
+          </SecaoPainel>
 
-          <Card>
-            <CardTitle hint="Cada bloco pode ter uma ou mais datas, com horários de início e fim. Arraste pela alça para reordenar blocos e datas (inclusive movendo uma data para outro bloco); as setas movem a data uma posição por vez dentro do bloco.">
-              Cronograma
-            </CardTitle>
+          <SecaoPainel
+            titulo="Cronograma"
+            descricao="Cada bloco pode ter uma ou mais datas, com horários de início e fim. Arraste pela alça para reordenar blocos e datas (inclusive movendo uma data para outro bloco); as setas movem a data uma posição por vez dentro do bloco."
+          >
             <CronogramaProjetoEditor
               info={p.info}
               onChange={updInfo}
               eventoComErro={chavesComErro.has("cronogramaEvento")}
             />
-          </Card>
+          </SecaoPainel>
 
-          <Card>
-            <CardTitle
-              hint="Os textos aceitam parágrafos, negrito e listas. A revisão ortográfica é aplicada ao salvar."
-              action={
+          <SecaoPainel
+            titulo="Roteiro"
+            descricao="Os textos aceitam parágrafos, negrito e listas. A revisão ortográfica é aplicada ao salvar."
+            acoes={
                 <Button
                   type="button"
-                  variant="soft"
+                  variant="secondary"
                   size="sm"
                   icon={<IcPlus width={15} height={15} />}
                   onClick={() => {
@@ -1196,8 +1140,8 @@ export function ProjetoDetail() {
                 >
                   Adicionar item
                 </Button>
-              }
-            >Roteiro</CardTitle>
+            }
+          >
             <ListaArrastavel
               ids={p.info.roteiroOrdem}
               onReordenar={(ordem) => updInfo({ roteiroOrdem: ordem })}
@@ -1248,7 +1192,7 @@ export function ProjetoDetail() {
                         {!oculto && (
                           <RichTextField
                             somenteLeitura={!editando}
-                            className="[&_[contenteditable]]:min-h-[220px]"
+                            className="**:[[contenteditable]]:min-h-[220px]"
                             value={chave ? p.info.roteiros[chave] : extra!.conteudo}
                             onChange={(v) => chave
                               ? updInfo({ roteiros: { ...p.info.roteiros, [chave]: v } })
@@ -1262,225 +1206,111 @@ export function ProjetoDetail() {
                 );
               })}
             </ListaArrastavel>
-          </Card>
+          </SecaoPainel>
         </fieldset>
       )}
 
       {aba === "ec" && (
-        <Card padded={false}>
-          {/* TOPO CONGELADO (27/11/2026): título, ações e filtros ficam à vista na
-              rolagem, com os nomes das colunas logo abaixo (ver `TopoFixoDaLista`).
-              O subtítulo saiu: o título já diz o que a lista é. */}
-          <TopoFixoDaLista>
-          <div
-            id={idAncoraPendencia(ancoraProjetoSemEc(id))}
-            className="px-5 pt-4 pb-3 flex items-center justify-between gap-3 flex-wrap"
-          >
-            <CardTitle className="!mb-0">
-              <span className="inline-flex items-center gap-2">
-                Estimativas (EC)
-                <NotifDot inline n={pendenciaSemEc} title="Este projeto ainda não tem estimativa" />
-              </span>
-            </CardTitle>
-            {podeEditarEc && (
-              <div data-tour="acoes-ec" className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  icon={<IcPlus width={16} height={16} />}
-                  title={p.info.modalidade ? `Usa o modelo ${p.info.modalidade} (definido em Dados Gerais)` : "Defina a Modalidade em Dados Gerais para carregar um modelo automaticamente"}
-                  onClick={() => navigate(`/estimativas/nova?projeto=${id}${p.info.modalidade ? `&template=${p.info.modalidade}` : ""}`)}
-                >
-                  Nova EC
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<IcDoc width={16} height={16} />}
-                  onClick={() => navigate(`/estimativas/nova?projeto=${id}`)}
-                >
-                  EC em branco
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<IcCopy width={16} height={16} />}
-                  title="Gera a próxima versão da EC deste projeto com os itens e valores de outra — deste projeto ou de outro, inclusive arquivada"
-                  onClick={() => { setImpProjetoId(""); setImpEcId(""); setImportOpen(true); }}
-                >
-                  Importar EC
-                </Button>
-              </div>
-            )}
-          </div>
-          <div className="px-5 pb-3 flex items-center gap-1 border-b border-border-soft" role="group" aria-label="Filtrar estimativas">
-            {([
-              ["todas", "Todas"],
-              // Sempre uma só: a estimativa que vale hoje (ver `domain/ec`).
-              ["ativas", "Ativa"],
-              // Todo o resto do projeto — versões anteriores e o que foi tirado
-              // do ar. É deste arquivo que se importa de volta.
-              ["arquivadas", "Arquivadas"],
-            ] as const).map(([valor, rotulo]) => (
-              <button
-                key={valor}
-                type="button"
-                aria-pressed={filtroEc === valor}
-                onClick={() => setFiltroEc(valor)}
-                className={cx(
-                  "h-8 rounded-pill px-3 text-[12.5px] font-bold transition-colors",
-                  filtroEc === valor ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-[#F1F2F5] hover:text-ink"
+        <ListaEcsDoProjeto
+          ecs={ecsDoProjeto}
+          porEc={porEc}
+          onAbrir={(e) => navigate(`/estimativas/${e.id}`)}
+          // TOPO CONGELADO (27/11/2026): título, ações e filtros ficam à vista na rolagem, com os
+          // nomes das colunas logo abaixo (ver `TopoFixoDaLista`).
+          cabecalho={
+            <div id={idAncoraPendencia(ancoraProjetoSemEc(id))}>
+              <CabecalhoSecao
+                className="px-5 pt-5 pb-4"
+                titulo={
+                  <>
+                    Estimativas (EC)
+                    <NotifDot inline n={pendenciaSemEc} title="Este projeto ainda não tem estimativa" />
+                  </>
+                }
+                acoes={podeEditarEc && (
+                  <div data-tour="acoes-ec" className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      icon={<IcPlus width={16} height={16} />}
+                      title={p.info.modalidade ? `Usa o modelo ${p.info.modalidade} (definido em Dados Gerais)` : "Defina a Modalidade em Dados Gerais para carregar um modelo automaticamente"}
+                      onClick={() => navigate(`/estimativas/nova?projeto=${id}${p.info.modalidade ? `&template=${p.info.modalidade}` : ""}`)}
+                    >
+                      Nova EC
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<IcDoc width={16} height={16} />}
+                      onClick={() => navigate(`/estimativas/nova?projeto=${id}`)}
+                    >
+                      EC em branco
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<IcCopy width={16} height={16} />}
+                      title="Gera a próxima versão da EC deste projeto com os itens e valores de outra — deste projeto ou de outro, inclusive arquivada"
+                      onClick={() => { setImpProjetoId(""); setImpEcId(""); setImportOpen(true); }}
+                    >
+                      Importar EC
+                    </Button>
+                  </div>
                 )}
-              >
-                {rotulo}
-              </button>
-            ))}
-          </div>
-          </TopoFixoDaLista>
-          {ecsDoProjeto.length === 0 ? (
-            <div className="p-6"><EmptyState title="Nenhuma EC" hint="Crie a primeira EC deste projeto." /></div>
-          ) : ecsFiltradas.length === 0 ? (
-            <div className="p-6"><EmptyState title="Nenhuma EC neste filtro" hint="Selecione outro filtro para visualizar as demais estimativas." /></div>
-          ) : (
-            <Table>
-              <THead>
-                {/* ID na primeira coluna (27/11/2026); o balão de pendência foi para o canto do título. */}
-                <ThId col="id" ordem={ecsOrdenadas.ordem} onSort={ecsOrdenadas.ordenarPor} />
-                <ThOrd col="titulo" ordem={ecsOrdenadas.ordem} onSort={ecsOrdenadas.ordenarPor}>Título da EC</ThOrd>
-                <ThOrd col="status" align="center" ordem={ecsOrdenadas.ordem} onSort={ecsOrdenadas.ordenarPor}>Status</ThOrd>
-              </THead>
-              <tbody>
-                {ecsOrdenadas.ordenados.map((e) => (
-                  // O `id` é o endereço da linha para o navegador de pendências:
-                  // na subguia EC a pílula pisca a linha, e o detalhe (comentário,
-                  // campo a emitir) fica para a tela da EC.
-                  <Tr key={e.id} id={idAncoraPendencia(e.id)} onClick={() => navigate(`/estimativas/${e.id}`)}>
-                    <TdId codigo={e.codigo} />
-                    {/* Versão e data já vêm no próprio título ("EC – … (03) em 10 08 26"). */}
-                    <Td className={cx("font-bold", e.ativa ? "text-primary-dark" : "text-ink")}>
-                      <NomeComPendencia n={porEc[e.id] ?? 0} title="Ações pendentes suas nesta EC">{tituloEc(e)}</NomeComPendencia>
-                    </Td>
-                    {/* Dois estados, e só: no ar ou no arquivo (ver `domain/ec`). */}
-                    <Td align="center">
-                      <Badge tom={TOM_SITUACAO_EC[situacaoEc(e)]}>{ROTULO_SITUACAO_EC[situacaoEc(e)]}</Badge>
-                    </Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Card>
+              />
+            </div>
+          }
+        />
       )}
 
-      {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setImportOpen(false)}>
-          <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
-            <Card>
-              <CardTitle hint="Gera uma NOVA VERSÃO da EC deste projeto com a estrutura de QUALQUER outra — deste projeto ou de outro, no ar ou arquivada. É o mesmo que 'Gerar nova versão', mudando só de onde vem o conteúdo: numeração seguinte, entra no ar e a anterior vai para o arquivo (de onde volta quando você quiser). A EC de origem não é alterada.">
-                Importar EC
-              </CardTitle>
-              <div className="mt-4 grid gap-4">
-                <Field label="Projeto de origem">
-                  <Select value={impProjetoId} onChange={(e) => { setImpProjetoId(e.target.value); setImpEcId(""); }}>
-                    <option value="">Selecione…</option>
-                    {projetosOrigem.map((o) => (
-                      <option key={o.projetoId} value={o.projetoId}>{o.rotulo}</option>
-                    ))}
-                  </Select>
-                </Field>
-                {/* Sem filtro nenhum: a arquivada é justamente a mais copiada —
-                    é a que já deu certo uma vez. O selo ao lado do nome diz de
-                    onde se está copiando. */}
-                <Field label="EC de origem" hint="a que está no ar ou qualquer uma do arquivo">
-                  <Select value={impEcId} onChange={(e) => setImpEcId(e.target.value)} disabled={!impProjetoId}>
-                    <option value="">Selecione…</option>
-                    {ecsOrigem.map((e) => (
-                      <option key={e.id} value={e.id}>{tituloEc(e)} — {ROTULO_SITUACAO_EC[situacaoEc(e)]}</option>
-                    ))}
-                  </Select>
-                  {!!impProjetoId && ecsOrigem.length === 0 && (
-                    <p className="text-[12px] text-ink-3 mt-1.5">Este projeto não tem nenhuma EC para copiar.</p>
-                  )}
-                </Field>
-              </div>
-              <div className="mt-5 flex justify-end gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setImportOpen(false)}>Cancelar</Button>
-                <Button size="sm" onClick={importarEc} disabled={!impEcId || importando}>
-                  {importando ? "Importando…" : "Importar EC"}
-                </Button>
-              </div>
-            </Card>
-          </div>
+      {/* Popup do padrão: faixa navy, corpo branco, Cancelar à esquerda do primário. */}
+      <JanelaModal aberto={importOpen} onFechar={() => setImportOpen(false)} rotuloId="titulo-importar-ec" className="w-full max-w-lg overflow-hidden bg-card">
+        <CabecalhoJanela tituloId="titulo-importar-ec" titulo="Importar EC" onFechar={() => setImportOpen(false)} />
+        <div className="grid gap-4 p-5">
+          <p className="text-xs text-muted-foreground">
+            Gera uma NOVA VERSÃO da EC deste projeto com a estrutura de qualquer outra — deste projeto ou de outro, no ar ou
+            arquivada. É o mesmo que &quot;Gerar nova versão&quot;, mudando só de onde vem o conteúdo: numeração seguinte, entra
+            no ar e a anterior vai para o arquivo (de onde volta quando você quiser). A EC de origem não é alterada.
+          </p>
+          <Field label="Projeto de origem">
+            <Select value={impProjetoId} onChange={(e) => { setImpProjetoId(e.target.value); setImpEcId(""); }}>
+              <option value="">Selecione…</option>
+              {projetosOrigem.map((o) => (
+                <option key={o.projetoId} value={o.projetoId}>{o.rotulo}</option>
+              ))}
+            </Select>
+          </Field>
+          {/* Sem filtro nenhum: a arquivada é justamente a mais copiada — é a que já deu certo
+              uma vez. O selo ao lado do nome diz de onde se está copiando. */}
+          <Field label="EC de origem" hint="a que está no ar ou qualquer uma do arquivo">
+            <Select value={impEcId} onChange={(e) => setImpEcId(e.target.value)} disabled={!impProjetoId}>
+              <option value="">Selecione…</option>
+              {ecsOrigem.map((e) => (
+                <option key={e.id} value={e.id}>{tituloEc(e)} — {ROTULO_SITUACAO_EC[situacaoEc(e)]}</option>
+              ))}
+            </Select>
+            {!!impProjetoId && ecsOrigem.length === 0 && (
+              <p className="text-xs text-muted-foreground mt-1.5">Este projeto não tem nenhuma EC para copiar.</p>
+            )}
+          </Field>
         </div>
-      )}
+        <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
+          <Button variant="secondary" size="sm" onClick={() => setImportOpen(false)}>Cancelar</Button>
+          <Button size="sm" onClick={importarEc} disabled={!impEcId || importando}>
+            {importando ? "Importando…" : "Importar EC"}
+          </Button>
+        </div>
+      </JanelaModal>
 
       {aba === "os" && (
-        <Card padded={false}>
-          {/* Topo congelado, como na aba EC — e sem o subtítulo. */}
-          <TopoFixoDaLista>
-          <div className="px-5 pt-4 pb-3"><CardTitle className="!mb-0">Ordens de Serviço</CardTitle></div>
-          {/* Os mesmos filtros da lista de ECs (15/09/2026): a lista de OSs de um
-              projeto cresce a cada versão reemitida, e o que se procura quase
-              sempre é "as que ainda não saíram" ou "a que foi arquivada". */}
-          <div className="px-5 pb-3 flex items-center gap-1 flex-wrap border-b border-border-soft" role="group" aria-label="Filtrar ordens de serviço">
-            {([
-              ["todas", "Todas"],
-              ["Ativa", "Ativa"],
-              ["Emitida", "Emitida"],
-              ["Arquivada", "Arquivada"],
-            ] as const).map(([valor, rotulo]) => (
-              <button
-                key={valor}
-                type="button"
-                aria-pressed={filtroOs === valor}
-                onClick={() => setFiltroOs(valor)}
-                className={cx(
-                  "h-8 rounded-pill px-3 text-[12.5px] font-bold transition-colors",
-                  filtroOs === valor ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-[#F1F2F5] hover:text-ink"
-                )}
-              >
-                {rotulo}
-              </button>
-            ))}
-          </div>
-          {loteOs.barra}
-          </TopoFixoDaLista>
-          {ossDoProjeto.length === 0 ? (
-            <div className="p-6"><EmptyState title="Nenhuma OS" hint="Gere OSs a partir das ECs do projeto." /></div>
-          ) : ossFiltradas.length === 0 ? (
-            <div className="p-6"><EmptyState title="Nenhuma OS neste filtro" hint="Selecione outro filtro para ver as demais ordens de serviço." /></div>
-          ) : (
-            <Table>
-              <THead>
-                {loteOs.thSelecao}
-                <ThId col="id" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor} />
-                <ThOrd col="numero" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>OS</ThOrd>
-                {/* Sem rótulo: é o atalho para ver os itens, não uma coluna de dado. */}
-                <ThItensOs />
-                <ThOrd col="fornecedor" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Fornecedor</ThOrd>
-                {/* "Está com": a área em que a OS está parada no andamento — não é o status. */}
-                <ThOrd col="estaCom" className="whitespace-nowrap" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Está com</ThOrd>
-                <ThOrd col="status" align="center" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Status</ThOrd>
-              </THead>
-              <tbody>
-                {ossOrdenadas.ordenados.map((o) => (
-                  <Tr key={o.id} id={idAncoraPendencia(o.id)} onClick={() => navigate(`/ordens/${o.id}`)}>
-                    {loteOs.tdSelecao(o)}
-                    <TdId codigo={o.codigo} />
-                    <Td className="font-bold">
-                      <NomeComPendencia n={porOs[o.id] ?? 0} title="Ações pendentes suas nesta OS">{o.numero}</NomeComPendencia>
-                    </Td>
-                    <TdItensOs itens={itensPorOs[o.id] ?? []} />
-                    <Td>{nomeCurtoFornecedor(o.fornecedor) || "—"}</Td>
-                    <Td className="text-[12.5px] whitespace-nowrap">
-                      {areaComAOs(o) ? <span className="font-bold text-ink">{areaComAOs(o)}</span> : <span className="text-ink-3" title="A OS não está mais em andamento">—</span>}
-                    </Td>
-                    <Td align="center"><Badge tom={tomStatusOs[o.status]}>{o.status}</Badge></Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Card>
+        <ListaOssDoProjeto
+          oss={ossDoProjeto}
+          ecs={ecsAll ?? []}
+          porOs={porOs}
+          onAbrir={(o) => navigate(`/ordens/${o.id}`)}
+          onRecarregar={recarregarOss}
+          // Topo congelado, como na aba EC.
+          cabecalho={<CabecalhoSecao className="px-5 pt-5 pb-4" titulo="Ordens de Serviço" />}
+        />
       )}
 
       {aba === "checklist" && (
@@ -1496,24 +1326,22 @@ export function ProjetoDetail() {
       )}
 
       {aba === "cronograma" && (
-        <div className="space-y-4">
-        <Card>
-          <CardTitle
-            hint="Linha do tempo consolidada. Baixe o Excel no modelo Pólobh (cabeçalho automático da EC; datas/horários/produtor em branco para a equipe)."
-            action={
+        <div>
+          <SecaoPainel
+            titulo="Cronograma consolidado"
+            descricao="Linha do tempo consolidada. Baixe o Excel no modelo Pólobh (cabeçalho automático da EC; datas/horários/produtor em branco para a equipe)."
+            acoes={
               <Button size="sm" variant="secondary" icon={<IcDownload width={16} height={16} />} onClick={baixarCronograma}>
                 Baixar Excel
               </Button>
             }
           >
-            Cronograma consolidado
-          </CardTitle>
-          <TimelineConsolidada itens={etapas} />
-        </Card>
+            <TimelineConsolidada itens={etapas} />
+          </SecaoPainel>
 
-        {/* O mesmo painel da tela de Cronogramas: quem recebe o seu cronograma
-            por e-mail, marcado a marcado ou de uma vez. */}
-        <EnvioCronograma oss={ossDoProjeto} ecs={ecsAll ?? []} />
+          {/* O mesmo painel da tela de Cronogramas: quem recebe o seu cronograma
+              por e-mail, marcado a marcado ou de uma vez. */}
+          <EnvioCronograma oss={ossDoProjeto} ecs={ecsAll ?? []} />
         </div>
       )}
 
@@ -1545,11 +1373,16 @@ export function ProjetoDetail() {
       )}
 
       {aba === "fornecedores" && (
-        <Card padded={false}>
-          <div className="p-5">
-            <CardTitle
-              hint="Quem está no projeto, o que entrega e como se fala com ele — a folha que vai na prancheta no dia da montagem"
-              action={
+        <ListaDadosUteis
+          projetoId={id}
+          fornecedores={fornecedores}
+          // Topo congelado, como nas abas EC e OS.
+          cabecalho={
+            <CabecalhoSecao
+              className="px-5 pt-5 pb-4"
+              titulo="Dados Úteis"
+              descricao="Quem está no projeto, o que entrega e como se fala com ele — a folha que vai na prancheta no dia da montagem"
+              acoes={
                 <Button
                   size="sm"
                   variant="secondary"
@@ -1560,39 +1393,9 @@ export function ProjetoDetail() {
                   Baixar Excel
                 </Button>
               }
-            >
-              Dados Úteis
-            </CardTitle>
-          </div>
-          {fornecedores.length === 0 ? (
-            <div className="p-6"><EmptyState title="Nenhum fornecedor" hint="Aparecem aqui os fornecedores das OSs do projeto." /></div>
-          ) : (
-            <Table>
-              <THead>
-                <ThOrd col="fornecedor" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Nome Fantasia</ThOrd>
-                <ThOrd col="itens" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Itens da EC</ThOrd>
-                <ThOrd col="contato" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Nome</ThOrd>
-                <ThOrd col="telefone" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>Telefone</ThOrd>
-                <ThOrd col="email" ordem={fornecedoresOrdenados.ordem} onSort={fornecedoresOrdenados.ordenarPor}>E-mail</ThOrd>
-              </THead>
-              <tbody>
-                {fornecedoresOrdenados.ordenados.map((f, i) => (
-                  <Tr key={i} id={idAncoraPendencia(ancoraFornecedorUtil(id, f.chave))}>
-                    <Td className="font-bold text-ink">{f.fornecedor}</Td>
-                    {/* Um item por linha: a lista corrida vira um bloco de texto
-                        que ninguém bate com o olho. */}
-                    <Td className="text-[12.5px]">
-                      {f.itens.length ? f.itens.map((it) => <div key={it}>{it}</div>) : "—"}
-                    </Td>
-                    <Td className="text-[12.5px]">{f.contato || "—"}</Td>
-                    <Td className="text-[12.5px] whitespace-nowrap">{f.telefone || "—"}</Td>
-                    <Td className="text-[12.5px]">{f.email || "—"}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Card>
+            />
+          }
+        />
       )}
     </PageShell>
   );
@@ -1634,15 +1437,19 @@ function ChecklistPainel({
     return mapa;
   }, [pendencias]);
 
+  // O painel da pasta vem sem recuo (as seções trazem o próprio respiro), então os estados de
+  // espera e os avisos do check-list ganham o recuo aqui.
   if (!projeto.id) {
-    return <EmptyState title="Salve o projeto primeiro" hint="O check-list é criado assim que o projeto existe." />;
+    return <div className="p-5"><EmptyState title="Salve o projeto primeiro" hint="O check-list é criado assim que o projeto existe." /></div>;
   }
   if (!projeto.info.modalidade) {
     return (
-      <EmptyState
-        title="Defina a modalidade do projeto"
-        hint="O check-list é gerado a partir da lista padrão de projetos Corporativos ou Culturais. Escolha a modalidade em Dados Gerais."
-      />
+      <div className="p-5">
+        <EmptyState
+          title="Defina a modalidade do projeto"
+          hint="O check-list é gerado a partir da lista padrão de projetos Corporativos ou Culturais. Escolha a modalidade em Dados Gerais."
+        />
+      </div>
     );
   }
   if (estado.carregando) {
@@ -1650,22 +1457,26 @@ function ChecklistPainel({
   }
   if (!estado.modelo) {
     return (
-      <EmptyState
-        title={`Sem lista padrão para projetos ${projeto.info.modalidade}`}
-        hint="Cadastre a lista em Configurações → Check-list para o sistema poder gerar as tarefas."
-      />
+      <div className="p-5">
+        <EmptyState
+          title={`Sem lista padrão para projetos ${projeto.info.modalidade}`}
+          hint="Cadastre a lista em Configurações → Check-list para o sistema poder gerar as tarefas."
+        />
+      </div>
     );
   }
   if (!estado.checklist) {
     return (
-      <EmptyState
-        title="Check-list ainda não criado"
-        hint={
-          podeEditar
-            ? "A lista é gerada automaticamente ao abrir o projeto. Recarregue a página se ela não aparecer."
-            : "Você não tem permissão para criar o check-list deste projeto."
-        }
-      />
+      <div className="p-5">
+        <EmptyState
+          title="Check-list ainda não criado"
+          hint={
+            podeEditar
+              ? "A lista é gerada automaticamente ao abrir o projeto. Recarregue a página se ela não aparecer."
+              : "Você não tem permissão para criar o check-list deste projeto."
+          }
+        />
+      </div>
     );
   }
 
@@ -1676,52 +1487,47 @@ function ChecklistPainel({
   const semPrazo = estado.checklist.itens.filter((i) => !i.dataLimite).length;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 p-5">
+      {/* Os três avisos de estado no aviso do padrão: eram três cartões dentro do painel. */}
       {semPrazo > 0 && !janela.evento && (
-        <Card>
-          <div className="flex items-center gap-3 flex-wrap">
-            <IcCalendar width={18} height={18} className="text-ink-3" />
-            <span className="text-[13px] font-bold text-ink">
-              {semPrazo} {semPrazo === 1 ? "tarefa está" : "tarefas estão"} sem prazo porque o projeto ainda não tem datas.
-            </span>
-            <span className="text-[12px] font-bold text-ink-3">
-              Preencha Pré-evento, Evento e Pós-evento em Dados Gerais — os prazos são calculados a partir delas.
-            </span>
-          </div>
-        </Card>
+        <AvisoEmLinha tom="info">
+          <b>
+            {semPrazo} {semPrazo === 1 ? "tarefa está" : "tarefas estão"} sem prazo porque o projeto ainda não tem datas.
+          </b>{" "}
+          Preencha Pré-evento, Evento e Pós-evento em Dados Gerais — os prazos são calculados a partir delas.
+        </AvisoEmLinha>
       )}
 
       {/* As datas mudaram: o recálculo roda sozinho (ver useChecklistProjeto).
           Este aviso só fica na tela se a gravação automática falhar. */}
       {podeEditar && estado.prazosDesatualizados > 0 && (
-        <Card>
-          <div className="flex items-center gap-3 flex-wrap">
-            <IcCalendar width={18} height={18} className="text-primary" />
-            <span className="text-[13px] font-bold text-ink">
-              As datas do projeto mudaram — {estado.prazosDesatualizados}{" "}
-              {estado.prazosDesatualizados === 1 ? "tarefa teria" : "tarefas teriam"} outro prazo.
-            </span>
-            <span className="text-[12px] font-bold text-ink-3">
+        <AvisoEmLinha tom="atencao">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              <b>
+                As datas do projeto mudaram — {estado.prazosDesatualizados}{" "}
+                {estado.prazosDesatualizados === 1 ? "tarefa teria" : "tarefas teriam"} outro prazo.
+              </b>{" "}
               Datas ajustadas à mão e tarefas concluídas não são tocadas.
             </span>
-            <Button size="sm" className="ml-auto" onClick={() => void estado.aplicarRecalculo()}>
+            <Button size="sm" onClick={() => void estado.aplicarRecalculo()}>
               Recalcular prazos
             </Button>
           </div>
-        </Card>
+        </AvisoEmLinha>
       )}
 
       {/* Trocaram a modalidade do projeto depois da lista criada. */}
       {podeExcluir && estado.modalidadeDivergente && (
-        <Card>
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-[13px] font-bold text-ink">
+        <AvisoEmLinha tom="atencao">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
               Este check-list foi gerado no modelo <b>{estado.checklist.modalidade}</b>, mas o projeto agora é{" "}
               <b>{projeto.info.modalidade}</b>.
             </span>
             {confirmarRegenerar ? (
-              <div className="ml-auto flex items-center gap-2">
-                <span className="text-[12px] font-bold text-danger">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-danger">
                   Refazer apaga status, prazos ajustados e observações. Confirma?
                 </span>
                 <Button size="sm" variant="danger" onClick={() => void estado.regenerar()}>
@@ -1732,12 +1538,12 @@ function ChecklistPainel({
                 </Button>
               </div>
             ) : (
-              <Button size="sm" variant="secondary" className="ml-auto" onClick={() => setConfirmarRegenerar(true)}>
+              <Button size="sm" variant="secondary" onClick={() => setConfirmarRegenerar(true)}>
                 Refazer no modelo certo
               </Button>
             )}
           </div>
-        </Card>
+        </AvisoEmLinha>
       )}
 
       <ChecklistProjeto

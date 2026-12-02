@@ -34,8 +34,8 @@ import {
 import { SecaoPainel } from "@/components/padrao/SecaoPainel";
 import { BarraFiltros } from "@/components/padrao/BarraFiltros";
 import { EstadoVazio } from "@/components/padrao/EstadoVazio";
-import { CabecalhoDeColuna, useFiltrosDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
-import { useOrdenacao } from "@/components/padrao/CabecalhoOrdenavel";
+import { CabecalhoDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { useFiltrosDeColunaGuardados, useOrdenacaoGuardada } from "@/hooks/useListaGuardada";
 import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
 import { filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
 import { IcLink, IcCheck, IcDownload } from "@/components/icons";
@@ -90,9 +90,9 @@ export function CredenciamentoProjeto({ oss, ecs }: { oss: Os[]; ecs: Ec[] }) {
   // fila INTEIRA (`fila`) — filtrar a tela não pode mudar o que vai para a portaria.
   const [busca, setBusca] = useState("");
   const buscaAdiada = useDeferredValue(busca);
-  const filtrosColuna = useFiltrosDeColuna();
-  // A ordem que a fila já tinha: fornecedor A→Z.
-  const { ordem, ordenarPor } = useOrdenacao({ chave: "fornecedor", sentido: "asc" });
+  const filtrosColuna = useFiltrosDeColunaGuardados("credenciamento", Object.keys(FILTROS_FILA));
+  // A ordem que a fila já tinha: fornecedor A→Z. Ordem e funis ficam guardados para o usuário.
+  const { ordem, ordenarPor } = useOrdenacaoGuardada("credenciamento", { chave: "fornecedor", sentido: "asc" });
   const baseFila = useMemo(() => {
     const q = buscaAdiada.trim().toLocaleLowerCase("pt-BR");
     return q ? fila.filter((f) => `${f.fornecedor} ${f.os.numero}`.toLocaleLowerCase("pt-BR").includes(q)) : fila;

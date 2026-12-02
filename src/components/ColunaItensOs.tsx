@@ -17,7 +17,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Th, Td } from "@/components/ui";
+import { Td } from "@/components/ui";
+import type { ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
 import { IcList } from "@/components/icons";
 import { cx } from "@/lib/format";
 import type { ItemDaOs } from "@/domain/os";
@@ -30,17 +31,15 @@ const LARGURA_CAIXA = 260;
 const MARGEM = 8;
 
 /**
- * Cabeçalho vazio de propósito: a coluna é um atalho, não um dado — dar-lhe um
- * rótulo ("Itens") sugeriria que dá para ordenar por ele. O texto existe só
- * para o leitor de tela.
+ * A coluna para o `CabecalhoDeColuna`, vazia de propósito: ela é um atalho, não um dado — dar-lhe
+ * um rótulo ("Itens") sugeriria que dá para ordenar ou filtrar por ela, e por isso não tem
+ * `chave`. O texto existe só para o leitor de tela.
  */
-export function ThItensOs({ className }: { className?: string }) {
-  return (
-    <Th align="center" className={cx(LARGURA, className)}>
-      <span className="sr-only">Itens da OS</span>
-    </Th>
-  );
-}
+export const COLUNA_ITENS_OS: ColunaDeLista = {
+  rotulo: "Itens da OS",
+  conteudo: <span className="sr-only">Itens da OS</span>,
+  classe: `${LARGURA} text-center`,
+};
 
 export function TdItensOs({ itens, className }: { itens: ItemDaOs[]; className?: string }) {
   return (
@@ -142,7 +141,7 @@ function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
         title={rotulo}
         className={cx(
           "inline-flex h-7 w-7 items-center justify-center rounded-btn transition-colors",
-          aberto ? "bg-primary-soft text-primary-dark" : "text-ink-3 hover:text-primary-dark hover:bg-[#F1F2F5]"
+          aberto ? "bg-primary-soft text-primary-dark" : "text-ink-3 hover:text-primary-dark hover:bg-muted"
         )}
       >
         <IcList width={15} height={15} />
@@ -154,12 +153,12 @@ function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
             ref={caixa}
             role="tooltip"
             style={{ position: "fixed", top: posicao.top, left: posicao.left, width: LARGURA_CAIXA, zIndex: 80 }}
-            className="rounded-card border border-border bg-white shadow-modal overflow-hidden"
+            className="rounded-card border border-border bg-card shadow-modal overflow-hidden"
             onMouseEnter={manterAberto}
             onMouseLeave={fecharComCarencia}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-3 py-2 border-b border-border-soft text-[11px] font-extrabold uppercase tracking-[0.05em] text-ink-3">
+            <div className="px-3 py-2 border-b border-border-soft text-xs font-semibold text-muted-foreground">
               {rotulo}
             </div>
             {/* Lista longa rola dentro da caixinha — a linha da tabela nunca cresce. */}
@@ -168,8 +167,8 @@ function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
                 <li key={i.id} className="px-3 py-1 flex gap-2">
                   <span aria-hidden="true" className="text-primary shrink-0">•</span>
                   <span className="min-w-0">
-                    <span className="block text-[12.5px] font-semibold text-ink leading-snug">{i.item}</span>
-                    {i.grupo && <span className="block text-[11px] text-ink-3 leading-snug">{i.grupo}</span>}
+                    <span className="block text-xs font-semibold text-ink leading-snug">{i.item}</span>
+                    {i.grupo && <span className="block text-2xs text-ink-3 leading-snug">{i.grupo}</span>}
                   </span>
                 </li>
               ))}
