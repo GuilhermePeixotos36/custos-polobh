@@ -1743,6 +1743,21 @@ export function OsForm() {
     await emitirOs();
   }
 
+  /**
+   * UM PRIMÁRIO LARANJA POR FASE. O comando principal de cada fase é a PASSAGEM
+   * DE BASTÃO (enviar à Direção, ao Financeiro, ao Back-office, emitir). Quando
+   * ela existe, "Editar OS" e "Editar cronograma" ficam secundários; em edição o
+   * primário é o "Salvar" e a passagem fica secundária — salvar vem antes de
+   * passar adiante. Só o peso do botão muda: lugar, regra e texto são os de sempre.
+   */
+  const temPassagemDeBastao =
+    !encerradaDoc &&
+    ((podeEditar && fase === "producao" && !!os.id) ||
+      (podeValidarContrato && fase === "direcao") ||
+      (editaFinOs && fase === "financeiro") ||
+      (podeEmitir && fase === "backoffice"));
+  const varianteBastao = editando || editandoCronograma ? "secondary" : "primary";
+
   return (
     <FaseDaOsCtx.Provider value={encerradaDoc ? null : fase}>
     <PageShell
@@ -1760,7 +1775,7 @@ export function OsForm() {
           {/* O ID da OS, discreto ao lado do status (27/11/2026): o nome é longo e
               parecido entre versões; o número é o que separa uma da outra. */}
           {typeof os.codigo === "number" && os.codigo > 0 && (
-            <span className="text-[12px] font-bold tracking-[0.06em] text-ink-3 tabular-nums" title="ID da OS">
+            <span className="text-xs font-bold tracking-[0.06em] text-ink-3 tabular-nums" title="ID da OS">
               ID {String(os.codigo).padStart(4, "0")}
             </span>
           )}
@@ -1770,6 +1785,8 @@ export function OsForm() {
       // O segundo cabeçalho do projeto: a OS é uma página interna dele, e sem
       // esta barra quem entrava aqui perdia toda a referência de onde estava.
       subabas={ecCtx.projetoId ? <BarraProjeto projetoId={ecCtx.projetoId} atual="os" /> : undefined}
+      // O conteúdo mora no painel da pasta mesmo quando a OS não tem projeto (sem a barra).
+      painel
       acoes={
         /*
          * O MENU DA OS, como o da EC (15/09/2026).
@@ -1797,6 +1814,7 @@ export function OsForm() {
           {!editando && (podeEditar || editaFinOs || podeValidarContrato) && !emitida && !encerradaDoc && (
             <Button
               size="sm"
+              variant={temPassagemDeBastao ? "secondary" : "primary"}
               icon={<IcPencil width={15} height={15} />}
               // Travado por outra pessoa: o botão fica desligado com o motivo à
               // mão, em vez de abrir a edição e recusar o salvamento no fim.
@@ -1812,6 +1830,7 @@ export function OsForm() {
           {!editando && !editandoCronograma && emitida && !encerradaDoc && (podeEditar || podeEmitir) && (
             <Button
               size="sm"
+              variant={temPassagemDeBastao ? "secondary" : "primary"}
               icon={<IcPencil width={15} height={15} />}
               disabled={trava.travado}
               title={trava.travado ? trava.aviso : "Ajusta datas, horários e etapas do fornecedor sem gerar nova versão da OS"}
@@ -1938,20 +1957,21 @@ export function OsForm() {
 
           {/* A PASSAGEM DE BASTÃO — o comando principal de cada fase. */}
           {podeEditar && fase === "producao" && os.id && !encerradaDoc && (
-            <Button size="sm" icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
+            <Button size="sm" variant={varianteBastao} icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
               {validaContrato ? "Enviar OS para Revisão da Direção" : "Enviar OS para Revisão da Coordenação Administrativo-Financeira"}
             </Button>
           )}
           {/* DIREÇÃO DE PRODUÇÃO (11/11/2026): confere os Dados para Contrato da
               OS cultural e passa a OS ao Financeiro. */}
           {podeValidarContrato && fase === "direcao" && !encerradaDoc && (
-            <Button size="sm" icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
+            <Button size="sm" variant={varianteBastao} icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
               Enviar OS para Revisão da Coordenação Administrativo-Financeira
             </Button>
           )}
           {editaFinOs && fase === "financeiro" && !encerradaDoc && (
             <Button
               size="sm"
+              variant={varianteBastao}
               icon={<IcSend width={15} height={15} />}
               disabled={busy}
               onClick={() => void avancarFase("backoffice", {
@@ -1970,7 +1990,7 @@ export function OsForm() {
               clique emite, salva na pasta do projeto e abre o PDF. Emitida, só
               entrega o arquivo de novo. */}
           {podeEmitir && fase === "backoffice" && !encerradaDoc && (
-            <Button size="sm" icon={<IcDownload width={15} height={15} />} disabled={busy} onClick={() => void baixarPdf()}>
+            <Button size="sm" variant={varianteBastao} icon={<IcDownload width={15} height={15} />} disabled={busy} onClick={() => void baixarPdf()}>
               Baixar PDF e emitir OS
             </Button>
           )}
@@ -1998,8 +2018,8 @@ export function OsForm() {
       <section
         aria-label="Etapa da OS"
         className={cx(
-          "mb-4 rounded-card border px-4 pt-4 pb-3 shadow-card",
-          emitida ? "border-success/40 bg-success-soft/40" : "border-border-soft bg-surface"
+          "mb-4 rounded-lg border px-4 pt-4 pb-3",
+          emitida ? "border-success/40 bg-success-soft/40" : "border-border bg-card"
         )}
       >
         <Stepper value={encerradaDoc ? -1 : fasesDoCaminho(validaContrato).indexOf(fase)}>
@@ -2018,7 +2038,7 @@ export function OsForm() {
             </StepperItem>
           ))}
         </Stepper>
-        <div className="mt-3 pt-2.5 border-t border-border-soft flex items-center gap-x-3 gap-y-1 flex-wrap text-[12.5px] text-ink-2">
+        <div className="mt-3 pt-2.5 border-t border-border-soft flex items-center gap-x-3 gap-y-1 flex-wrap text-xs text-ink-2">
           <span>{ESPERANDO_FASE[fase]}</span>
           {os.faseEm && <span className="text-ink-3">desde {dataBR(os.faseEm)}</span>}
           {!editando && !emitida && !encerradaDoc && (podeEditar || editaFinOs || podeValidarContrato) && (
@@ -2026,7 +2046,7 @@ export function OsForm() {
           )}
         </div>
         {!emitida && !encerradaDoc && (problemasContratacao.length > 0 || pendenciasAbertasDaOs.length > 0) && (
-          <ul className="mt-2 space-y-0.5 text-[12.5px]">
+          <ul className="mt-2 space-y-0.5 text-xs">
             {problemasContratacao.map((m) => (
               <li key={m}>
                 <button type="button" className="text-left text-danger font-bold hover:underline" onClick={() => destacarElemento(ID_FORMAS_PAGAMENTO, "pendencia")}>{m}</button>
@@ -2132,7 +2152,7 @@ export function OsForm() {
                   </div>
                 ))
               ) : (
-                <p className="text-[12.5px] text-ink-3">Sem cronograma preenchido no projeto.</p>
+                <p className="text-xs text-ink-3">Sem cronograma preenchido no projeto.</p>
               )}
             </div>
           </LinhaOs>
@@ -2149,12 +2169,12 @@ export function OsForm() {
             </Button>
           }
         >
-          {cnpjMsg && <div className="m-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{cnpjMsg}</div>}
+          {cnpjMsg && <div className="m-3 text-xs text-info bg-info-soft rounded-btn px-3 py-2">{cnpjMsg}</div>}
           {/* O aviso vem ANTES do "Salvar", e não como surpresa depois dele: a
               troca não é uma edição, e quem está mexendo precisa saber disso
               enquanto ainda pode desfazer. */}
           {trocouFornecedor && (
-            <div className="m-3 text-[12.5px] font-semibold text-warning bg-warning-soft rounded-btn px-3 py-2">
+            <div className="m-3 text-xs font-semibold text-warning bg-warning-soft rounded-btn px-3 py-2">
               Esta OS está {os.status.toLowerCase()} em nome de{" "}
               {fornecedorGravado.current?.nomeFantasia || fornecedorGravado.current?.razaoSocial || "outro fornecedor"}.
               Ao salvar, ela será arquivada e uma nova versão será criada com o fornecedor novo.
@@ -2208,13 +2228,13 @@ export function OsForm() {
               <button
                 type="button"
                 onClick={() => setOs((o) => (o ? { ...o, modalidade: modalidadeSugerida } : o))}
-                className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-bold text-primary-dark hover:underline"
+                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-primary-dark hover:underline"
               >
                 <IcSpark width={13} height={13} /> Sugestão pelos itens: {modalidadeSugerida} — aplicar
               </button>
             )}
             {!os.modalidade && (
-              <p className="mt-1 text-[12px] font-semibold text-danger">
+              <p className="mt-1 text-xs font-semibold text-danger">
                 Informe a modalidade — ela vai no documento que o fornecedor recebe.
               </p>
             )}
@@ -2224,8 +2244,8 @@ export function OsForm() {
               {linhasConsolidadas.map((l) => (
                 <div key={l.id} className="text-sm">
                   <span className="font-bold text-ink">{l.item || "—"}</span>
-                  <span className="text-[12px] text-ink-3"> · {l.grupo}</span>
-                  {l.descricao && <div className="text-[12px] text-ink-2">{l.descricao}</div>}
+                  <span className="text-xs text-ink-3"> · {l.grupo}</span>
+                  {l.descricao && <div className="text-xs text-ink-2">{l.descricao}</div>}
                 </div>
               ))}
             </div>
@@ -2249,7 +2269,7 @@ export function OsForm() {
                 {/* Dentro do Detalhamento (da Produção), esta linha é do Financeiro. */}
                 <EtiquetaArea area="Financeiro" tambem="Produção" />
                 {problemasContratacao.length > 0 && (
-                  <div className="rounded-btn bg-warning-soft px-3 py-2 text-[12.5px] text-ink">
+                  <div className="rounded-btn bg-warning-soft px-3 py-2 text-xs text-ink">
                     <p className="font-bold text-warning">Falta resolver antes de emitir:</p>
                     <ul className="list-disc pl-5 mt-0.5">
                       {problemasContratacao.map((m) => <li key={m}>{m}</li>)}
@@ -2271,7 +2291,7 @@ export function OsForm() {
                   );
                 })}
                 {!os.itens.length && (
-                  <p className="text-[12.5px] text-ink-3">Esta OS não está ligada a itens da EC.</p>
+                  <p className="text-xs text-ink-3">Esta OS não está ligada a itens da EC.</p>
                 )}
               </div>
             </LinhaOs>
@@ -2285,14 +2305,14 @@ export function OsForm() {
               <button
                 type="button"
                 onClick={() => setOs((o) => (o ? { ...o, descritivo: descritivoDaEc } : o))}
-                className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-bold text-primary-dark hover:underline"
+                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-primary-dark hover:underline"
                 title="Substitui o texto acima pelo descritivo atual dos itens da EC (financeiro + detalhado)"
               >
                 <IcSpark width={13} height={13} /> A EC mudou desde que esta OS nasceu — trazer o descritivo atual
               </button>
             )}
             {flags.descritivoIA && (
-              <button onClick={descricaoIA} className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] font-bold text-primary-dark hover:underline">
+              <button onClick={descricaoIA} className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-primary-dark hover:underline">
                 <IcSpark width={14} height={14} /> Gerar com IA
               </button>
             )}
@@ -2330,18 +2350,18 @@ export function OsForm() {
                     <button className="text-ink-3 hover:text-danger px-2" title="Remover parcela" onClick={() => updOrc({ parcelas: os.orcamento.parcelas.filter((_, j) => j !== i) })}>✕</button>
                   </div>
                 ))}
-                {os.orcamento.parcelas.length === 0 && <p className="text-[12.5px] text-ink-3">Sem parcelas. Use “+ Parcela”.</p>}
+                {os.orcamento.parcelas.length === 0 && <p className="text-xs text-ink-3">Sem parcelas. Use “+ Parcela”.</p>}
 
                 {os.orcamento.parcelas.length > 0 && (
                   <div
                     className={cx(
-                      "flex items-center justify-between gap-3 rounded-btn px-3 py-2 text-[12.5px]",
-                      parcelasDivergem ? "bg-danger-soft text-danger font-semibold" : "bg-[#FAFAFB] text-ink-2"
+                      "flex items-center justify-between gap-3 rounded-btn px-3 py-2 text-xs",
+                      parcelasDivergem ? "bg-danger-soft text-danger font-semibold" : "bg-muted/40 text-ink-2"
                     )}
                   >
                     <span>
-                      Soma das parcelas: <b className="font-display">{brl(somaParcelas)}</b>
-                      {refParcelas.valor > 0 && <> · saldo a distribuir: <b className="font-display">{brl(saldoParcelas)}</b></>}
+                      Soma das parcelas: <b>{brl(somaParcelas)}</b>
+                      {refParcelas.valor > 0 && <> · saldo a distribuir: <b>{brl(saldoParcelas)}</b></>}
                     </span>
                     {parcelasDivergem ? (
                       <span>
@@ -2404,7 +2424,7 @@ export function OsForm() {
             ) : (
             <div className="py-1.5 overflow-x-auto md:overflow-visible">
               {/* Duas colunas vazias na frente: a alça de arraste e as setas. */}
-              <div className={cx(GRADE_CRONOGRAMA, "mb-2 bg-surface py-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3 px-1", GRUDE_CABECALHO)}>
+              <div className={cx(GRADE_CRONOGRAMA, "mb-2 bg-surface py-1.5 text-xs font-semibold text-muted-foreground px-1", GRUDE_CABECALHO)}>
                 <span /><span />
                 <span>Data</span><span>Horário</span><span>Etapa</span><span>Descritivo da contratação</span><span />
               </div>
@@ -2444,7 +2464,7 @@ export function OsForm() {
                   );
                 })}
               </ListaArrastavel>
-              {os.cronograma.length === 0 && <p className="text-[12.5px] text-ink-3 px-1">Nenhuma etapa. Use “+ Etapa” para adicionar.</p>}
+              {os.cronograma.length === 0 && <p className="text-xs text-ink-3 px-1">Nenhuma etapa. Use “+ Etapa” para adicionar.</p>}
             </div>
             )}
           </LinhaOs>
@@ -2509,7 +2529,7 @@ export function OsForm() {
             <button
               type="button"
               onClick={adicionarGrupoExtra}
-              className="py-1.5 text-[12.5px] font-bold text-primary-dark hover:underline input-focus rounded"
+              className="py-1.5 text-xs font-bold text-primary-dark hover:underline input-focus rounded"
             >
               + Novo grupo (além de Logística e Infraestrutura)
             </button>
@@ -2608,7 +2628,7 @@ export function OsForm() {
                     onValue={(v) => updFin({ encargosAcrescimoPercentual: v })}
                     aria-label="Percentual de encargos sobre o acréscimo"
                   />
-                  <span className="text-[12.5px] text-ink-3">%</span>
+                  <span className="text-xs text-ink-3">%</span>
                   <ValorDoAcerto campo="encargosSobreAcrescimo" acerto={acerto} financeiro={os.financeiro} onFin={updFin} />
                 </div>
               </LinhaOs>
@@ -2672,7 +2692,7 @@ export function OsForm() {
                 substituídas. Os arquivos antigos seguem na pasta do projeto. */}
             {(os.contrato.emissoes?.length ?? 0) > 0 && (
               <LinhaOs label="Contratos Emitidos" hint="(arquivos na pasta do projeto)">
-                <ul className="py-1.5 space-y-1 text-[12.5px]">
+                <ul className="py-1.5 space-y-1 text-xs">
                   {[...os.contrato.emissoes!].sort((a, b) => b.versao - a.versao).map((x) => {
                     const vigente = x.versao === os.contrato.versaoEmitida;
                     return (
@@ -2680,7 +2700,7 @@ export function OsForm() {
                         <Badge tom={vigente ? "success" : "arquivado"}>{vigente ? "Vigente" : "Substituído"}</Badge>
                         <span className={cx("font-bold", vigente ? "text-ink" : "text-ink-3 line-through")}>Contrato ({numeroDaVersao(x.versao)})</span>
                         <span className="text-ink-2">{dataBR(x.emitidoEm)}{x.emitidoPor ? ` · ${x.emitidoPor}` : ""}</span>
-                        <span className="basis-full text-[11.5px] text-ink-3 break-all">{x.arquivo}</span>
+                        <span className="basis-full text-2xs text-ink-3 break-all">{x.arquivo}</span>
                       </li>
                     );
                   })}
@@ -2725,12 +2745,12 @@ export function OsForm() {
               </>
             ) : (
               <LinhaOs label="Dados do Contratante">
-                <p className="py-2 text-[12.5px] text-ink-3">Selecione o contratante para carregar os dados fiscais.</p>
+                <p className="py-2 text-xs text-ink-3">Selecione o contratante para carregar os dados fiscais.</p>
               </LinhaOs>
             )}
             <LinhaOs label="Descritivo dos Serviços e/ou Produtos">
               {/* Objeto do contrato — montado com os dados de faturamento acima. */}
-              <p className="mb-2 text-[13px] text-ink bg-[#FAFAFB] border border-border-soft rounded-btn px-3 py-2.5">
+              <p className="mb-2 text-sm text-ink bg-muted/40 border border-border-soft rounded-btn px-3 py-2.5">
                 {textoObjetoContrato({ ...os.financeiro, ...incentivoDoContrato(os) }, osIncentivada(os))}
               </p>
               <Textarea value={os.contrato.descritivoServicos} onChange={(e) => updCt({ descritivoServicos: e.target.value })} placeholder="Padrão: vem do Descritivo NF — editável" />
@@ -2767,7 +2787,7 @@ export function OsForm() {
                 onValue={(v) => updCt({ valorUnitario: v / quantidadeCt, valorTotal: v, valorAPagar: v - os.contrato.descontoNegociado })}
               />
               {ctDessincronizado && (
-                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[12px] text-warning">
+                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-warning">
                   <span className="font-semibold">
                     Diferente do Faturamento ({brl(os.financeiro.valorTotal)}).
                   </span>
@@ -2823,7 +2843,7 @@ export function OsForm() {
                 abertura; o descritivo e os valores logo abaixo dela são montados
                 com os dados da OS, e é por isso que o rótulo diz isso. */}
             <SubSecao>Cláusulas do Contrato — modelo {modeloContrato}</SubSecao>
-            <p className="px-1 pb-2 text-[11.5px] text-ink-3">
+            <p className="px-1 pb-2 text-2xs text-ink-3">
               Para pôr um trecho em negrito no contrato, escreva-o entre dois asteriscos: **assim**. CONTRATANTE e CONTRATADO(A) já saem em negrito sozinhos.
             </p>
             {clausulas.map((c) => {
@@ -2838,7 +2858,7 @@ export function OsForm() {
                       <button
                         type="button"
                         onClick={() => updClausula(c.chave, c.padrao)}
-                        className="text-[10.5px] font-bold text-ink-3 hover:text-primary-dark input-focus rounded px-1"
+                        className="text-2xs font-bold text-ink-3 hover:text-primary-dark input-focus rounded px-1"
                       >
                         Voltar ao texto do modelo
                       </button>
@@ -2914,7 +2934,7 @@ export function OsForm() {
                 <LinhaOs label="Inscrição Municipal"><Auto v={dadosTomador.inscricaoMunicipal} /></LinhaOs>
                 {faltaCadastroTomador && (
                   <LinhaOs label="">
-                    <p className="py-2 text-[12.5px] font-semibold text-danger">
+                    <p className="py-2 text-xs font-semibold text-danger">
                       A empresa emissora da Pólobh ainda não está cadastrada — os dados da nota saem em branco.{" "}
                       <Link to="/configuracoes?aba=empresas" className="underline text-primary-dark">
                         Cadastrar em Configurações › Empresas do Grupo
@@ -2925,7 +2945,7 @@ export function OsForm() {
               </>
             ) : (
               <LinhaOs label="Dados do Tomador">
-                <p className="py-2 text-[12.5px] text-ink-3">Selecione o tomador para carregar os dados fiscais.</p>
+                <p className="py-2 text-xs text-ink-3">Selecione o tomador para carregar os dados fiscais.</p>
               </LinhaOs>
             )}
             <LinhaOs label="Descritivo Nota Fiscal" hint="(auto do descritivo da EC)">
@@ -2972,7 +2992,7 @@ export function OsForm() {
             >
               <CurrencyInput value={os.financeiro.valorTotal} onValue={setValorTotalFinanceiro} />
               {finDessincronizado && (
-                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[12px] text-warning">
+                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-warning">
                   <span className="font-semibold">
                     Menor que o valor contratado ({brl(valorContratadoRef)}).
                   </span>
@@ -3085,7 +3105,7 @@ export function OsForm() {
                     <button
                       type="button"
                       onClick={() => updFin({ retencoes: RETENCOES_PADRAO })}
-                      className="mt-1 text-[12px] font-bold text-primary-dark hover:underline"
+                      className="mt-1 text-xs font-bold text-primary-dark hover:underline"
                     >
                       Voltar ao texto padrão
                     </button>
@@ -3112,14 +3132,14 @@ export function OsForm() {
             Financeira. Fora dos fieldsets, que travam tudo em leitura. */}
         {podeEditar && fase === "producao" && os.id && !encerradaDoc && (
           <div className="flex justify-end">
-            <Button icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
+            <Button variant="secondary" icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
               {validaContrato ? "Enviar OS para Revisão da Direção" : "Enviar OS para Revisão da Coordenação Administrativo-Financeira"}
             </Button>
           </div>
         )}
         {podeValidarContrato && fase === "direcao" && !encerradaDoc && (
           <div className="flex justify-end">
-            <Button icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
+            <Button variant="secondary" icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
               Enviar OS para Revisão da Coordenação Administrativo-Financeira
             </Button>
           </div>
@@ -3132,6 +3152,7 @@ export function OsForm() {
         {editaFinOs && fase === "financeiro" && (
           <div className="flex justify-end">
             <Button
+              variant="secondary"
               icon={<IcSend width={15} height={15} />}
               disabled={busy}
               onClick={() => void avancarFase("backoffice", {
@@ -3260,7 +3281,7 @@ function ValorDoAcerto({
   return (
     <div className="flex items-center gap-2 flex-wrap">
       <CurrencyInput
-        className={cx("!w-44", destaque && "font-display font-bold")}
+        className={cx("!w-44", destaque && "font-bold")}
         value={acerto[campo]}
         onValue={(v) => gravar(v)}
         aria-label={campo}
@@ -3269,7 +3290,7 @@ function ValorDoAcerto({
         <button
           type="button"
           onClick={() => gravar(undefined)}
-          className="text-[11.5px] font-bold text-ink-3 hover:text-primary-dark input-focus rounded px-1"
+          className="text-2xs font-bold text-ink-3 hover:text-primary-dark input-focus rounded px-1"
         >
           Voltar ao automático ({brl(acerto.automatico[campo])})
         </button>
@@ -3350,7 +3371,7 @@ function EtiquetaArea({ area, tambem, sufixo, alinhada = false }: { area: AreaOs
       <span className={cx(alinhada && "md:w-[17rem] md:shrink-0")}>
         <span
           title={`Bloco preenchido por: ${rotuloArea}`}
-          className={cx("inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.04em] whitespace-nowrap", COR_AREA[area])}
+          className={cx("inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-semibold whitespace-nowrap", COR_AREA[area])}
         >
           Preenche: {rotuloArea}{sufixo ? ` ${sufixo}` : ""}
         </span>
@@ -3358,11 +3379,11 @@ function EtiquetaArea({ area, tambem, sufixo, alinhada = false }: { area: AreaOs
       {situacao && (
         <span className={cx(alinhada && "md:w-[18.5rem] md:shrink-0")}>
           {situacao.vez ? (
-            <span className="inline-flex items-center rounded-full bg-ink text-white px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.04em] whitespace-nowrap">
+            <span className="inline-flex items-center rounded-full bg-navy text-navy-foreground px-2 py-0.5 text-2xs font-semibold whitespace-nowrap">
               É a vez deste bloco
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-2 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 text-2xs font-bold text-ink-2 whitespace-nowrap">
               <IcCadeado width={12} height={12} /> {situacao.aviso}
             </span>
           )}
@@ -3400,7 +3421,7 @@ function CardOs({
   const fase = useContext(FaseDaOsCtx);
   const destaque = area && fase && vezDoBloco(area, fase).vez ? DESTAQUE_AREA[area] : null;
   return (
-    <div onBlur={aoSairDoBloco} className={cx("bg-surface border border-border rounded-card shadow-card overflow-clip [&_input:not([type=checkbox]):not([type=radio])]:!h-8 [&_select]:!h-8 [&_input]:!py-0 [&_select]:!py-0", className, destaque?.borda)}>
+    <div onBlur={aoSairDoBloco} className={cx("bg-card border border-border rounded-card overflow-clip [&_input:not([type=checkbox]):not([type=radio])]:!h-8 [&_select]:!h-8 [&_input]:!py-0 [&_select]:!py-0", className, destaque?.borda)}>
       <div className={cx(destaque ? destaque.faixa : "bg-[#C0C0C0]", "px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1")}>
         {/* NÃO é um <button> (28/10/2026): os blocos de outra área ficam dentro
             de um `fieldset disabled` (leitura), que desliga todo botão lá
@@ -3423,7 +3444,7 @@ function CardOs({
           <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-white/70 text-ink shrink-0" title={recolhida ? "Abrir o bloco" : "Fechar o bloco"}>
             <Chevron aberta={!recolhida} />
           </span>
-          <h3 className="font-display font-bold text-[12.5px] uppercase tracking-[0.05em] text-ink">{secao}</h3>
+          <h3 className="font-bold text-xs uppercase tracking-[0.05em] text-ink">{secao}</h3>
         </div>
         {area && <EtiquetaArea area={area} tambem={tambem} alinhada />}
         {/* Coluna fixa mesmo sem ação (ou com o bloco fechado): é ela que mantém
@@ -3440,7 +3461,7 @@ function CardOs({
 /** Sub-cabeçalho — cinza claro das barras de grupo da planilha (COR.groupGray). */
 function SubSecao({ children }: { children: ReactNode }) {
   return (
-    <div className="bg-[#D9D9D9] border-y border-border px-4 py-2 text-center font-bold text-[11.5px] uppercase tracking-[0.04em] text-ink">
+    <div className="bg-[#D9D9D9] border-y border-border px-4 py-2 text-center font-bold text-2xs uppercase tracking-[0.04em] text-ink">
       {children}
     </div>
   );
@@ -3468,8 +3489,8 @@ function LinhaOs({
     <div id={id} className="grid md:grid-cols-[240px_minmax(0,1fr)] gap-x-4 items-start px-4 py-0 border-b border-border-soft last:border-b-0">
       <div className="md:py-1 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <span className="block text-[11.5px] font-extrabold uppercase tracking-[0.03em] text-ink-2">{label}{obrigatorio && <MarcaObrigatorio title="Obrigatório para emitir a OS" />}</span>
-          {hint && <span className="block text-[10.5px] font-semibold text-ink-3">{hint}</span>}
+          <span className="block text-2xs font-bold uppercase tracking-[0.03em] text-ink-2">{label}{obrigatorio && <MarcaObrigatorio title="Obrigatório para emitir a OS" />}</span>
+          {hint && <span className="block text-2xs font-semibold text-ink-3">{hint}</span>}
         </div>
         {acao && <div className="shrink-0 md:hidden">{acao}</div>}
       </div>
@@ -3586,7 +3607,7 @@ function TomadorAvulsoCampos({
         }
       >
         <Input value={atual.cnpjCpf} inputMode="numeric" placeholder="00.000.000/0000-00" onChange={(e) => mudar({ cnpjCpf: maskCpfCnpjInput(e.target.value) })} />
-        {aviso && <p className="mt-1 text-[12px] text-info">{aviso}</p>}
+        {aviso && <p className="mt-1 text-xs text-info">{aviso}</p>}
       </LinhaOs>
       <LinhaOs label="Razão Social">
         <Input formato="titulo-empresa" value={atual.razaoSocial} onChange={(e) => mudar({ razaoSocial: e.target.value })} />
@@ -3755,7 +3776,7 @@ function BlocoDeItens<C extends string>({
                   criado aqui é justamente o que quem cria precisa escrever. */}
               {item.extra ? (
                 <Input
-                  className="!h-9 !text-[12.5px]"
+                  className="!h-9 !text-xs"
                   formato="item"
                   value={extraDoItem?.rotulo ?? ""}
                   onChange={(e) => onBloco({ extras: extras.map((x) => (x.id === item.chave ? { ...x, rotulo: e.target.value } : x)) })}
@@ -3763,7 +3784,7 @@ function BlocoDeItens<C extends string>({
                   aria-label="Nome do item"
                 />
               ) : (
-                <span className="text-[11.5px] font-extrabold uppercase tracking-[0.03em] text-ink-2 truncate" title={item.rotulo}>
+                <span className="text-2xs font-bold uppercase tracking-[0.03em] text-ink-2 truncate" title={item.rotulo}>
                   {item.rotulo}
                 </span>
               )}
@@ -3800,7 +3821,7 @@ function BlocoDeItens<C extends string>({
           );
         })}
         {itens.length === 0 && (
-          <p className="text-[12.5px] text-ink-3 px-1">Nenhum item. Use “+ Item” para acrescentar.</p>
+          <p className="text-xs text-ink-3 px-1">Nenhum item. Use “+ Item” para acrescentar.</p>
         )}
       </div>
       </>
@@ -3851,9 +3872,9 @@ function ItemContratacao({
   return (
     <div className="rounded-card border border-border-soft bg-surface p-3">
       <div className="mb-2">
-        <span className="text-[13px] font-bold text-ink">{nome}</span>
-        <span className="text-[11.5px] text-ink-3"> · {grupo}</span>
-        {descricao && <div className="text-[12px] text-ink-2">{descricao}</div>}
+        <span className="text-sm font-bold text-ink">{nome}</span>
+        <span className="text-2xs text-ink-3"> · {grupo}</span>
+        {descricao && <div className="text-xs text-ink-2">{descricao}</div>}
       </div>
 
       <div className="grid sm:grid-cols-3 gap-2">
@@ -3867,7 +3888,7 @@ function ItemContratacao({
               key={chave}
               className={cx(
                 "block rounded-btn border-[1.5px] px-2 py-1.5",
-                escolhida ? "border-active-border bg-primary-soft/40" : "border-border-soft bg-[#FCFCFD]",
+                escolhida ? "border-active-border bg-primary-soft/40" : "border-border-soft bg-muted/40",
                 temValor && podeEscolher ? "cursor-pointer" : "cursor-default"
               )}
             >
@@ -3878,21 +3899,21 @@ function ItemContratacao({
                   checked={escolhida}
                   disabled={!podeEscolher || !temValor}
                   onChange={() => onUpd({ forma: chave })}
-                  className="mt-0.5 h-3.5 w-3.5 accent-[#F2820D] shrink-0"
+                  className="mt-0.5 h-3.5 w-3.5 accent-brand shrink-0"
                 />
-                <span className="text-[11px] font-bold leading-tight text-ink-2">{longo}</span>
+                <span className="text-2xs font-bold leading-tight text-ink-2">{longo}</span>
               </span>
-              <span className={cx("mt-1 block text-[13px] font-display font-bold", temValor ? "text-ink" : "text-ink-3")}>
+              <span className={cx("mt-1 block text-sm font-bold", temValor ? "text-ink" : "text-ink-3")}>
                 {opcao.naoSeAplica ? "Não se aplica" : brl(opcao.valor)}
               </span>
               {chave === "comBvNf" && temValor && (
-                <span className="block text-[11px] font-semibold text-ink-3">
+                <span className="block text-2xs font-semibold text-ink-3">
                   BV {item.bv.modo === "percentual" ? `${item.bv.valor}%` : brl(item.bv.valor)}
                   {escolhida && ` · ${brl(bv.valor)}`}
                 </span>
               )}
               {justificativa && (
-                <span className="mt-1 block text-[11.5px] text-ink-2 whitespace-pre-wrap">
+                <span className="mt-1 block text-2xs text-ink-2 whitespace-pre-wrap">
                   <span className="font-bold text-ink-3">Justificativa do BV: </span>
                   {justificativa}
                 </span>
@@ -3902,7 +3923,7 @@ function ItemContratacao({
         })}
       </div>
       {!adotada && (
-        <p className="mt-1.5 text-[11.5px] font-bold text-warning">Escolha a forma de pagamento deste item.</p>
+        <p className="mt-1.5 text-2xs font-bold text-warning">Escolha a forma de pagamento deste item.</p>
       )}
     </div>
   );
@@ -4046,7 +4067,7 @@ function ListaComDigitacao({
               }}
               onMouseEnter={() => setAtiva(i)}
               className={cx(
-                "cursor-pointer px-3 py-2 text-[13px]",
+                "cursor-pointer px-3 py-2 text-sm",
                 i === ativa ? "bg-primary-soft text-ink" : "text-ink",
                 o === valor.trim() && "font-bold"
               )}
@@ -4111,7 +4132,7 @@ function CnaeDoFornecedor({
           placeholder="Ex.: 9001-9/06 - Atividades de sonorização e de iluminação"
         />
         {doCnpj.length > 0 && (
-          <button type="button" onClick={() => setDigitando(false)} className="mt-1.5 text-[12px] font-bold text-primary-dark hover:underline">
+          <button type="button" onClick={() => setDigitando(false)} className="mt-1.5 text-xs font-bold text-primary-dark hover:underline">
             Voltar às atividades do CNPJ
           </button>
         )}
@@ -4146,7 +4167,7 @@ function AvisoIncentivo({ faltando, link }: { faltando: string[]; link: string }
   if (!faltando.length) return null;
   return (
     <LinhaOs label="">
-      <p className="py-2 text-[12.5px] font-semibold text-danger">
+      <p className="py-2 text-xs font-semibold text-danger">
         Falta preencher nos Dados Gerais do projeto: {faltando.join(", ")}.{" "}
         {link && (
           <Link to={link} className="underline text-primary-dark">
@@ -4161,7 +4182,7 @@ function AvisoIncentivo({ faltando, link }: { faltando: string[]; link: string }
 /** Valor automático (vem do Projeto/EC) — somente leitura. */
 function Auto({ v }: { v: string | number | null | undefined }) {
   const txt = v === null || v === undefined || v === "" ? "—" : String(v);
-  return <div className="text-[13px] text-ink font-semibold py-0.5 whitespace-pre-wrap leading-snug">{txt}</div>;
+  return <div className="text-sm text-ink font-semibold py-0.5 whitespace-pre-wrap leading-snug">{txt}</div>;
 }
 
 

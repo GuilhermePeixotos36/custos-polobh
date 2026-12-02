@@ -60,7 +60,7 @@ export function InscricaoMunicipalInput({
           onClick={() => void abrirConsulta()}
           title={titulo}
           aria-label="Consultar Inscrição Municipal na Prefeitura de Belo Horizonte"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark input-focus"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-input bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark input-focus"
         >
           <IcSearch width={17} height={17} />
         </button>

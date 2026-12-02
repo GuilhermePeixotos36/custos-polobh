@@ -111,7 +111,7 @@ export function FornecedorField({ razao, cnpj, fornecedores: doCadastro, onChang
     <div className="flex items-center gap-1.5">
       <div className="relative flex items-center gap-1 w-[10.5rem] shrink-0">
         <Input
-          className="!h-9 !px-2 !text-[12.5px]"
+          className="!h-9 !px-2 !text-xs"
           placeholder="CPF ou CNPJ"
           inputMode="numeric"
           autoComplete="off"
@@ -131,30 +131,30 @@ export function FornecedorField({ razao, cnpj, fornecedores: doCadastro, onChang
             onClick={() => void validar()}
             disabled={validando}
             title="Validar CNPJ na Receita e registrar o fornecedor no sistema"
-            className="shrink-0 h-9 px-2 rounded-btn bg-primary-soft text-primary-dark text-[11px] font-extrabold hover:bg-active-border disabled:opacity-50 whitespace-nowrap"
+            className="shrink-0 h-9 px-2 rounded-btn bg-primary-soft text-primary-dark text-2xs font-bold hover:bg-active-border disabled:opacity-50 whitespace-nowrap"
           >
             {validando ? "…" : "Validar"}
           </button>
         )}
         {foco && sugestoes.length > 0 && (
-          <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-auto rounded-btn border border-border-soft bg-surface shadow-lg">
+          <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-auto rounded-btn border border-border-soft bg-surface shadow-(--sombra-flutuante)">
             {sugestoes.map((f) => (
               <button
                 key={f.id || f.cnpj}
                 type="button"
-                className="w-full text-left px-3 py-1.5 text-[12.5px] hover:bg-bg border-b border-border-soft last:border-b-0"
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-bg border-b border-border-soft last:border-b-0"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => escolher(f)}
               >
                 <div className="font-bold text-ink">{maskDoc(f.cnpj)}</div>
-                <div className="text-ink-2 text-[11.5px] truncate">{nomeDe(f)}</div>
+                <div className="text-ink-2 text-2xs truncate">{nomeDe(f)}</div>
               </button>
             ))}
           </div>
         )}
       </div>
       <Input
-        className="!h-9 !px-2 !text-[12.5px] flex-1 min-w-[6rem]"
+        className="!h-9 !px-2 !text-xs flex-1 min-w-[6rem]"
         placeholder="Razão social"
         value={razao}
         onChange={(e) => onChange({ fornecedorRazao: e.target.value })}
@@ -165,7 +165,7 @@ export function FornecedorField({ razao, cnpj, fornecedores: doCadastro, onChang
           onClick={() => setCadastrando(true)}
           title="Cadastrar um novo fornecedor sem sair daqui"
           aria-label="Cadastrar um novo fornecedor"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark input-focus"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-input bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark input-focus"
         >
           <IcPlus width={15} height={15} />
         </button>

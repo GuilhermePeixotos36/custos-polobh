@@ -17,7 +17,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { Button } from "@/components/ui";
+import { JanelaModal } from "@/components/padrao/JanelaModal";
+import { BOTAO_NA_FAIXA, CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
 
 export function ContratoPreview({
   url,
@@ -91,50 +92,42 @@ export function ContratoPreview({
   }, [bytes]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" role="dialog" aria-modal="true" aria-label="Visualizar contrato">
-      <div className="bg-surface rounded-card-lg shadow-card w-full max-w-[980px] h-[92vh] flex flex-col">
-        <div className="px-5 pt-4 pb-3 border-b border-border-soft flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="font-display font-bold text-lg text-ink">Visualizar contrato</h2>
-            <p className="text-[12.5px] text-ink-2 mt-0.5 truncate" title={titulo}>{titulo}</p>
-            <p className="text-[12px] text-ink-3 mt-0.5">
-              {jaEmitido
-                ? `Versão (${v}), já emitida — nada mudou desde então.`
-                : versao > 1
-                  ? `Prévia da versão (${v}): o contrato mudou desde a emissão anterior. Nada foi salvo.`
-                  : `Prévia da versão (${v}). Nada foi salvo — use "Emitir Contrato PDF" para enviar à pasta do projeto.`}
-              {estado === "pronto" && paginas > 0 ? ` ${paginas} ${paginas === 1 ? "página" : "páginas"}.` : ""}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-btn px-2.5 py-1.5 text-[12.5px] font-bold text-primary-dark hover:bg-primary-soft input-focus"
-            >
+    // Janela do padrão: véu, ESC e saída animada vêm da casca; o "Fechar" é o X da faixa.
+    <JanelaModal onFechar={onFechar} rotulo="Visualizar contrato" className="flex h-[92vh] w-full max-w-[980px] flex-col overflow-hidden bg-card">
+      <CabecalhoJanela
+        titulo="Visualizar contrato"
+        onFechar={onFechar}
+        acoes={
+          <>
+            <a href={url} target="_blank" rel="noopener noreferrer" className={BOTAO_NA_FAIXA}>
               Abrir em nova aba
             </a>
-            <a
-              href={url}
-              download={nomeArquivo}
-              className="rounded-btn px-2.5 py-1.5 text-[12.5px] font-bold text-primary-dark hover:bg-primary-soft input-focus"
-            >
+            <a href={url} download={nomeArquivo} className={BOTAO_NA_FAIXA}>
               Baixar
             </a>
-            <Button variant="secondary" size="sm" onClick={onFechar}>Fechar</Button>
-          </div>
-        </div>
-        <div className="flex-1 overflow-auto rounded-b-card-lg bg-[#E9EBEF] px-3 py-4">
-          {estado === "carregando" && <p className="py-10 text-center text-sm text-ink-3">Montando a prévia…</p>}
-          {estado === "erro" && (
-            <p className="py-10 text-center text-sm text-ink-2" role="alert">
-              Não foi possível mostrar a prévia aqui. Use “Abrir em nova aba” ou “Baixar”, acima, para conferir o contrato.
-            </p>
-          )}
-          <div ref={folhas} />
-        </div>
+          </>
+        }
+      >
+        <p className="truncate text-xs text-white/70" title={titulo}>{titulo}</p>
+        <p className="text-xs text-white/70">
+          {jaEmitido
+            ? `Versão (${v}), já emitida — nada mudou desde então.`
+            : versao > 1
+              ? `Prévia da versão (${v}): o contrato mudou desde a emissão anterior. Nada foi salvo.`
+              : `Prévia da versão (${v}). Nada foi salvo — use "Emitir Contrato PDF" para enviar à pasta do projeto.`}
+          {estado === "pronto" && paginas > 0 ? ` ${paginas} ${paginas === 1 ? "página" : "páginas"}.` : ""}
+        </p>
+      </CabecalhoJanela>
+      {/* O cinza de fundo imita a mesa onde as folhas do PDF repousam. */}
+      <div className="flex-1 overflow-auto bg-muted px-3 py-4">
+        {estado === "carregando" && <p className="py-10 text-center text-sm text-ink-3">Montando a prévia…</p>}
+        {estado === "erro" && (
+          <p className="py-10 text-center text-sm text-ink-2" role="alert">
+            Não foi possível mostrar a prévia aqui. Use “Abrir em nova aba” ou “Baixar”, acima, para conferir o contrato.
+          </p>
+        )}
+        <div ref={folhas} />
       </div>
-    </div>
+    </JanelaModal>
   );
 }
