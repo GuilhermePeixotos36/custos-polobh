@@ -129,13 +129,13 @@ export function NavegadorPendencias({ pendencias }: { pendencias: Pendencia[] })
         <IcComment width={14} height={14} />
       </span>
       <span className="block leading-tight min-w-0">
-        <span className="block text-[12.5px] font-extrabold text-ink whitespace-nowrap">
+        <span className="block text-xs font-bold text-ink whitespace-nowrap">
           {pendencias.length} {pendencias.length === 1 ? "pendência" : "pendências"}
           <span className="font-bold text-ink-3"> · {posicao + 1} de {pendencias.length}</span>
         </span>
         {/* O título vem junto: diz o que a próxima seta vai mostrar, em vez de
             deixar a pessoa saltar às cegas para descobrir. */}
-        <span className="block text-[11px] text-ink-2 truncate" title={atual.titulo}>
+        <span className="block text-2xs text-ink-2 truncate" title={atual.titulo}>
           {atual.titulo}
         </span>
       </span>

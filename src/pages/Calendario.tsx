@@ -363,7 +363,7 @@ function CardMes({
                     style={{
                       left: `${((b.diaInicio - 1) / dias) * 100}%`,
                       width: `${((b.diaFim - b.diaInicio + 1) / dias) * 100}%`,
-                      borderLeft: i > 0 ? "2px solid #fff" : undefined,
+                      borderLeft: i > 0 ? "2px solid var(--color-card)" : undefined,
                       opacity: seg.item.status === "Arquivado" ? 0.4 : 1,
                     }}
                   />

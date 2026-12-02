@@ -267,7 +267,7 @@ export function PageShell({
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-[26px] font-bold tracking-tight text-foreground leading-tight">
+              <h1 className="text-2xl font-bold tracking-tight text-foreground leading-tight">
                 {title}
               </h1>
               {titleAdornment}

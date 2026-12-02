@@ -62,9 +62,9 @@ function Tela({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
     <div className="rounded-card border border-border overflow-hidden shadow-card bg-surface">
       <div className="flex items-center gap-1.5 px-3 py-2 bg-muted/60 border-b border-border">
-        <span className="h-2.5 w-2.5 rounded-full bg-[#E5564B]" />
-        <span className="h-2.5 w-2.5 rounded-full bg-[#F2B441]" />
-        <span className="h-2.5 w-2.5 rounded-full bg-[#36C26B]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-danger" />
+        <span className="h-2.5 w-2.5 rounded-full bg-warning" />
+        <span className="h-2.5 w-2.5 rounded-full bg-success" />
         <span className="ml-2 text-2xs font-bold text-ink-3">{titulo}</span>
       </div>
       <div className="p-4">{children}</div>
@@ -701,7 +701,7 @@ const MODULOS: Modulo[] = [
           </Passos>
           <Tela titulo="Nova Estimativa">
             <div className="space-y-2 text-xs">
-              <div className="grid grid-cols-[1fr_1fr_70px_70px] gap-1.5 text-2xs font-bold uppercase text-ink-3"><span>Item</span><span>Fornecedor</span><span className="text-right">Pólobh</span><span className="text-right">Cliente</span></div>
+              <div className="grid grid-cols-[1fr_1fr_70px_70px] gap-1.5 text-2xs font-semibold text-ink-3"><span>Item</span><span>Fornecedor</span><span className="text-right">Pólobh</span><span className="text-right">Cliente</span></div>
               <div className="grid grid-cols-[1fr_1fr_70px_70px] gap-1.5 items-center"><span className="text-ink">Sonorização</span><span className="text-ink-2">Som &amp; Luz</span><span className="text-right font-bold">R$ 8.500</span><span className="text-right">—</span></div>
               <div className="grid grid-cols-[1fr_1fr_70px_70px] gap-1.5 items-center"><span className="text-ink">Coffee break</span><span className="text-ink-2">Sabor &amp; Arte</span><span className="text-right">—</span><span className="text-right font-bold">R$ 9.200</span></div>
               <div className="flex justify-between bg-primary-soft rounded-btn px-2.5 py-1.5 mt-1"><b className="text-ink">Valor total bruto</b><b className="text-brand-forte">R$ 40.168,65</b></div>

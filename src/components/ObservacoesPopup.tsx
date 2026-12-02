@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { createPortal } from "react-dom";
-import { Avatar } from "@/components/ui";
+import { Avatar, Button } from "@/components/ui";
 import { IcComment, IcChevron, IcPencil, IcTrash, IcSend, IcClipe, IcFechar } from "@/components/icons";
 import { cx, dataHoraBR } from "@/lib/format";
 import { idComentario } from "@/lib/destaque";
@@ -67,7 +67,7 @@ function renderComMencoes(texto: string, usuarios: string[]) {
   while ((m = re.exec(texto))) {
     if (m.index > ultimo) partes.push(texto.slice(ultimo, m.index));
     partes.push(
-      <span key={chave++} className="font-bold text-primary-dark">
+      <span key={chave++} className="font-bold text-brand-forte">
         {m[0]}
       </span>
     );
@@ -225,24 +225,26 @@ export function ObservacoesThread({ observacoes, usuarios, onChange, className, 
         )}
         {n > 0 ? (
           <>
-            <span className={cx("text-[12px] font-semibold", abertas > 0 ? "text-danger" : "text-ink-3")}>
+            <span className={cx("text-xs font-semibold", abertas > 0 ? "text-danger" : "text-ink-3")}>
               {n} observaç{n > 1 ? "ões" : "ão"}
               {abertas > 0 ? ` · ${abertas} aberta${abertas > 1 ? "s" : ""}` : " · resolvidas"}
             </span>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => { setCompor({ modo: "novo" }); setAberto(true); }}
-              className="ml-auto inline-flex items-center gap-1.5 h-8 px-2.5 rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface text-[12px] font-bold text-ink-2 hover:text-ink hover:border-primary/50 input-focus"
+              className="ml-auto"
               title="Adicionar Observação"
+              icon={<IcComment width={14} height={14} className="text-brand-forte" />}
             >
-              <IcComment width={14} height={14} className="text-primary" /> Observações
-            </button>
+              Observações
+            </Button>
           </>
         ) : (
           <button
             type="button"
             onClick={() => { setCompor({ modo: "novo" }); setAberto(true); }}
-            className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-ink-2 hover:text-primary-dark input-focus rounded"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-2 hover:text-brand-forte input-focus rounded"
             title="Adicionar Observação"
           >
             <IcComment width={15} height={15} className="text-primary" /> Adicionar Observação
@@ -350,8 +352,8 @@ function ComentarioLinha({
       <Avatar nome={o.autorNome || "Usuário"} size={28} />
       <div className="min-w-0 flex-1">
         <div className="flex min-h-[28px] items-center gap-x-2 gap-y-0.5 flex-wrap">
-          <span className="text-[13px] font-bold text-ink">{o.autorNome || "Usuário"}</span>
-          <span className="text-[11px] text-ink-3 tabular-nums">{dataHoraBR(o.criadoEm)}</span>
+          <span className="text-sm font-bold text-ink">{o.autorNome || "Usuário"}</span>
+          <span className="text-2xs text-ink-3 tabular-nums">{dataHoraBR(o.criadoEm)}</span>
           {/* De quem é a bola agora. Cada resposta passa adiante; só "Resolver" encerra. */}
           {o.resolvida ? (
             <Etiqueta tom="success">Resolvida{o.resolvidoPorNome ? ` por ${o.resolvidoPorNome}` : ""}</Etiqueta>
@@ -370,7 +372,7 @@ function ComentarioLinha({
               </AcaoTexto>
             )}
             {souAutor && (
-              <button type="button" onClick={onEditar} className="rounded p-1 text-ink-3 hover:bg-[#F1F2F5] hover:text-ink" title="Editar observação" aria-label="Editar observação">
+              <button type="button" onClick={onEditar} className="rounded p-1 text-ink-3 hover:bg-muted hover:text-ink" title="Editar observação" aria-label="Editar observação">
                 <IcPencil width={14} height={14} />
               </button>
             )}
@@ -381,11 +383,11 @@ function ComentarioLinha({
             )}
           </span>
         </div>
-        <p className={cx("text-[13px] whitespace-pre-wrap leading-relaxed", o.resolvida ? "text-ink-3" : "text-ink")}>
+        <p className={cx("text-sm whitespace-pre-wrap leading-relaxed", o.resolvida ? "text-ink-3" : "text-ink")}>
           {renderComMencoes(o.texto, usuarios)}
         </p>
         {/* Observação antiga, endereçada pelo campo "Responsável" que não existe mais. */}
-        {o.responsavelNome && <p className="mt-0.5 text-[11.5px] font-semibold text-ink-3">Para {o.responsavelNome}</p>}
+        {o.responsavelNome && <p className="mt-0.5 text-2xs font-semibold text-ink-3">Para {o.responsavelNome}</p>}
 
         {anexos && (o.anexos ?? []).length > 0 && (
           <ListaAnexos
@@ -402,10 +404,10 @@ function ComentarioLinha({
                 <Avatar nome={r.autorNome || "Usuário"} size={22} />
                 <div className="min-w-0 flex-1">
                   <div className="flex min-h-[22px] items-center gap-2">
-                    <span className="text-[12.5px] font-bold text-ink">{r.autorNome || "Usuário"}</span>
-                    <span className="text-[11px] text-ink-3 tabular-nums">{dataHoraBR(r.criadoEm)}</span>
+                    <span className="text-xs font-bold text-ink">{r.autorNome || "Usuário"}</span>
+                    <span className="text-2xs text-ink-3 tabular-nums">{dataHoraBR(r.criadoEm)}</span>
                   </div>
-                  <p className="text-[13px] text-ink whitespace-pre-wrap leading-relaxed">{renderComMencoes(r.texto, usuarios)}</p>
+                  <p className="text-sm text-ink whitespace-pre-wrap leading-relaxed">{renderComMencoes(r.texto, usuarios)}</p>
                   {anexos && (r.anexos ?? []).length > 0 && <ListaAnexos itens={r.anexos!} onAbrir={anexos.abrir} />}
                 </div>
               </div>
@@ -424,8 +426,8 @@ function Etiqueta({ tom, children }: { tom?: "danger" | "success"; children: Rea
   return (
     <span
       className={cx(
-        "rounded-pill px-2 py-[3px] text-[11px] font-bold leading-none",
-        tom === "danger" ? "bg-danger-soft text-danger" : tom === "success" ? "bg-success-soft text-success" : "bg-[#F0F1F4] text-ink-2"
+        "rounded-pill px-2 py-[3px] text-2xs font-bold leading-none",
+        tom === "danger" ? "bg-danger-soft text-danger" : tom === "success" ? "bg-success-soft text-success" : "bg-muted text-ink-2"
       )}
     >
       {children}
@@ -436,7 +438,7 @@ function Etiqueta({ tom, children }: { tom?: "danger" | "success"; children: Rea
 /** Ação em texto da observação (Responder, Resolver): discreta até o mouse chegar. */
 function AcaoTexto({ className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button type="button" className={cx("rounded px-1.5 py-1 text-[11.5px] font-bold text-ink-3 hover:bg-[#F1F2F5] hover:text-ink", className)} {...rest}>
+    <button type="button" className={cx("rounded px-1.5 py-1 text-2xs font-bold text-ink-3 hover:bg-muted hover:text-ink", className)} {...rest}>
       {children}
     </button>
   );
@@ -465,18 +467,18 @@ function ListaAnexos({
       {itens.map((a) => (
         <span
           key={a.id}
-          className="group/anexo inline-flex items-center gap-1.5 max-w-full rounded-btn border border-border-soft bg-[#FAFAFB] pl-2 pr-1.5 py-1"
+          className="group/anexo inline-flex items-center gap-1.5 max-w-full rounded-btn border border-border-soft bg-muted/40 pl-2 pr-1.5 py-1"
         >
-          <span aria-hidden className="text-[13px] leading-none shrink-0">{iconeAnexo(a.nome)}</span>
+          <span aria-hidden className="text-sm leading-none shrink-0">{iconeAnexo(a.nome)}</span>
           <button
             type="button"
             onClick={() => onAbrir(a)}
             title={`Abrir ${a.nome}`}
-            className="min-w-0 text-left text-[12px] font-semibold text-ink hover:text-primary-dark truncate max-w-[220px]"
+            className="min-w-0 text-left text-xs font-semibold text-ink hover:text-brand-forte truncate max-w-[220px]"
           >
             {a.nome}
           </button>
-          <span className="text-[10.5px] text-ink-3 shrink-0 tabular-nums">{tamanhoLegivel(a.tamanho)}</span>
+          <span className="text-2xs text-ink-3 shrink-0 tabular-nums">{tamanhoLegivel(a.tamanho)}</span>
           {onRemover && (
             <button
               type="button"
@@ -720,7 +722,7 @@ function Composer({
     // A CAIXA DE ESCREVER (26/11/2026): o texto em cima e uma régua de ações
     // embaixo — marcar alguém e anexar à esquerda, cancelar e enviar à direita.
     // Uma moldura só; nenhum campo dentro de campo.
-    <div className="mt-2.5 rounded-[14px] border border-border bg-surface shadow-card transition-colors focus-within:border-primary focus-within:shadow-[0_0_0_3px_rgba(242,130,13,0.12)]">
+    <div className="mt-2.5 rounded-[14px] border border-border bg-surface shadow-card transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-brand/15">
       <textarea
         ref={taRef}
         autoFocus
@@ -730,7 +732,7 @@ function Composer({
         autoCapitalize="sentences"
         autoCorrect="on"
         placeholder={avisaQuemRecebe ? "Escreva a observação. Use @ para marcar quem precisa responder." : "Escreva aqui. Use @ para marcar alguém."}
-        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[13px] text-ink outline-none placeholder:text-ink-3 leading-relaxed"
+        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm text-ink outline-none placeholder:text-ink-3 leading-relaxed"
         value={texto}
         onChange={(e) => {
           setTexto(e.target.value);
@@ -750,11 +752,11 @@ function Composer({
           {pendentes.map((f, i) => (
             <span
               key={`${f.name}-${i}`}
-              className="inline-flex items-center gap-1.5 max-w-full rounded-btn border border-border-soft bg-[#FAFAFB] pl-2 pr-1.5 py-1"
+              className="inline-flex items-center gap-1.5 max-w-full rounded-btn border border-border-soft bg-muted/40 pl-2 pr-1.5 py-1"
             >
-              <span aria-hidden className="text-[13px] leading-none shrink-0">{iconeAnexo(f.name)}</span>
-              <span className="text-[12px] font-semibold text-ink truncate max-w-[200px]">{f.name}</span>
-              <span className="text-[10.5px] text-ink-3 shrink-0 tabular-nums">{tamanhoLegivel(f.size)}</span>
+              <span aria-hidden className="text-sm leading-none shrink-0">{iconeAnexo(f.name)}</span>
+              <span className="text-xs font-semibold text-ink truncate max-w-[200px]">{f.name}</span>
+              <span className="text-2xs text-ink-3 shrink-0 tabular-nums">{tamanhoLegivel(f.size)}</span>
               <button
                 type="button"
                 disabled={enviando}
@@ -770,7 +772,7 @@ function Composer({
         </div>
       )}
 
-      {erroAnexo && <p className="px-3.5 pt-1.5 text-[11.5px] font-semibold text-danger">{erroAnexo}</p>}
+      {erroAnexo && <p className="px-3.5 pt-1.5 text-2xs font-semibold text-danger">{erroAnexo}</p>}
 
       <div className="flex items-center gap-1 px-2 pb-2 pt-1">
         <button
@@ -780,7 +782,7 @@ function Composer({
           disabled={enviando}
           title="Marcar alguém"
           aria-label="Marcar alguém"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-btn text-[15px] font-extrabold leading-none text-ink-3 hover:bg-primary-soft hover:text-primary-dark disabled:opacity-40"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-btn text-base font-bold leading-none text-ink-3 hover:bg-primary-soft hover:text-brand-forte disabled:opacity-40"
         >
           @
         </button>
@@ -800,7 +802,7 @@ function Composer({
               disabled={enviando || pendentes.length >= MAXIMO_ANEXOS_POR_COMENTARIO}
               title={`Anexar arquivo (até ${MAXIMO_ANEXOS_POR_COMENTARIO}, 5 MB cada)`}
               aria-label="Anexar arquivo"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-btn text-ink-3 hover:bg-primary-soft hover:text-primary-dark disabled:opacity-40 disabled:hover:bg-transparent"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-btn text-ink-3 hover:bg-primary-soft hover:text-brand-forte disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <IcClipe width={15} height={15} />
             </button>
@@ -808,10 +810,10 @@ function Composer({
         )}
         {/* Para quem vai: a pendência fica com quem foi marcado, até a pessoa responder. */}
         {avisaQuemRecebe && (
-          <span className="ml-1 min-w-0 truncate text-[11.5px] font-semibold text-ink-3">
+          <span className="ml-1 min-w-0 truncate text-2xs font-semibold text-ink-3">
             {marcados.length ? (
               <>
-                Pendência para <span className="font-bold text-primary-dark">{marcados.join(", ")}</span>
+                Pendência para <span className="font-bold text-brand-forte">{marcados.join(", ")}</span>
               </>
             ) : (
               "Sem ninguém marcado, fica só como recado"
@@ -819,24 +821,18 @@ function Composer({
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={onCancelar}
-            disabled={enviando}
-            className="h-8 rounded-btn px-2.5 text-[12.5px] font-bold text-ink-2 hover:bg-[#F1F2F5] hover:text-ink disabled:opacity-40"
-          >
+          <Button variant="text" size="sm" onClick={onCancelar} disabled={enviando}>
             Cancelar
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            size="sm"
             onClick={enviar}
             disabled={!texto.trim() || enviando}
             title="Enviar (Ctrl + Enter)"
-            className="inline-flex h-8 items-center gap-1.5 rounded-btn bg-primary-grad px-3 text-[12.5px] font-bold text-[#2A1602] hover:brightness-[1.03] disabled:bg-none disabled:bg-[#EEF1F7] disabled:text-[#A3ADC2] disabled:cursor-not-allowed"
+            icon={<IcSend width={14} height={14} />}
           >
-            <IcSend width={14} height={14} />
             {enviando ? "Enviando…" : rotuloEnviar}
-          </button>
+          </Button>
         </span>
       </div>
 
@@ -844,7 +840,7 @@ function Composer({
         createPortal(
           <div
             style={{ position: "fixed", top: posDropdown.top, left: posDropdown.left, zIndex: 90, width: 240 }}
-            className="rounded-[12px] border border-border bg-white shadow-modal p-1 max-h-56 overflow-y-auto"
+            className="rounded-btn border border-border bg-card shadow-(--sombra-flutuante) p-1 max-h-56 overflow-y-auto"
           >
             {sugestoes.map((u, i) => (
               <button
@@ -855,8 +851,8 @@ function Composer({
                   selecionarMencao(u);
                 }}
                 className={cx(
-                  "flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[13px]",
-                  i === indiceAtivo ? "bg-primary-soft text-primary-dark font-bold" : "text-ink hover:bg-[#FAFAFB]"
+                  "flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-sm",
+                  i === indiceAtivo ? "bg-primary-soft text-brand-forte font-bold" : "text-ink hover:bg-muted/40"
                 )}
               >
                 <Avatar nome={u} size={22} />

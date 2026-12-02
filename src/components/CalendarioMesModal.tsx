@@ -159,7 +159,7 @@ export function CalendarioMesModal({
                       >
                         {d}
                       </div>
-                      <div className="text-2xs font-bold uppercase text-ink-3 mt-0.5">
+                      <div className="text-2xs font-semibold text-ink-3 mt-0.5">
                         {INICIAIS_SEMANA[diaDaSemana(ano, mes, d)]}
                       </div>
                     </div>
