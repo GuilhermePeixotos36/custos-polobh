@@ -8,10 +8,10 @@ import type {
 } from "react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  cx, maskTelefone, onlyDigits, colapsarEspacos, tituloProprio, capitalizarFrase,
+  cx, maskTelefone, onlyDigits, colapsarEspacos, capitalizarFrase,
   brl, limparEntradaNumerica, parseNumeroBR,
 } from "@/lib/format";
-import { padronizarNomeGrupo, padronizarNomeItem } from "@/domain/textos";
+import { comTipoSocietario, padronizarNomeGrupo, padronizarNomeItem, tituloAoDigitar } from "@/domain/textos";
 
 // O `campoCls` do design system LSPRO: borda de campo (`--input`, ~2,2:1, para ser achado),
 // hover laranja diluído e UM foco no app inteiro (borda laranja + anel de 15%).
@@ -102,10 +102,12 @@ type InputProps = InputHTMLAttributes<HTMLInputElement> & {
 
 function aplicarFormato(v: string, formato?: FormatoCampo): string {
   switch (formato) {
+    // Palavra a palavra, sem baixar o que a pessoa escreveu em maiúsculas de
+    // propósito ("Arena MRV" não vira "Arena Mrv") — ver `tituloAoDigitar`.
     case "titulo":
-      return tituloProprio(v);
+      return tituloAoDigitar(v);
     case "titulo-empresa":
-      return tituloProprio(v, { preservarSiglas: true });
+      return comTipoSocietario(tituloAoDigitar(v, { preservarSiglas: true }));
     case "frase":
       return capitalizarFrase(v);
     case "grupo":

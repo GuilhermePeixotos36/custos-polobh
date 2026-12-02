@@ -20,11 +20,11 @@ const CronogramaPublico = lazyComRecuperacao(() => import("@/pages/CronogramaPub
 const CredenciamentoPublico = lazyComRecuperacao(() => import("@/pages/CredenciamentoPublico").then((m) => ({ default: m.CredenciamentoPublico })));
 const ImprimirEc = lazyComRecuperacao(() => import("@/pages/Imprimir").then((m) => ({ default: m.ImprimirEc })));
 const ImprimirOs = lazyComRecuperacao(() => import("@/pages/Imprimir").then((m) => ({ default: m.ImprimirOs })));
-const Fornecedores = lazyComRecuperacao(() => import("@/pages/Fornecedores").then((m) => ({ default: m.Fornecedores })));
+const Cadastros = lazyComRecuperacao(() => import("@/pages/Cadastros").then((m) => ({ default: m.Cadastros })));
 const Configuracoes = lazyComRecuperacao(() => import("@/pages/Configuracoes").then((m) => ({ default: m.Configuracoes })));
 const Fluxograma = lazyComRecuperacao(() => import("@/pages/Fluxograma").then((m) => ({ default: m.Fluxograma })));
-const Logs = lazyComRecuperacao(() => import("@/pages/Logs").then((m) => ({ default: m.Logs })));
 const Acessos = lazyComRecuperacao(() => import("@/pages/Acessos").then((m) => ({ default: m.Acessos })));
+const Logs = lazyComRecuperacao(() => import("@/pages/Logs").then((m) => ({ default: m.Logs })));
 const Guia = lazyComRecuperacao(() => import("@/pages/Guia").then((m) => ({ default: m.Guia })));
 const Privacidade = lazyComRecuperacao(() => import("@/pages/Privacidade").then((m) => ({ default: m.Privacidade })));
 const Suporte = lazyComRecuperacao(() => import("@/pages/Suporte").then((m) => ({ default: m.Suporte })));
@@ -67,14 +67,14 @@ export const router = createBrowserRouter([
       // — nada o alcança.
       { path: "calendario", element: <RequireRecurso r="projetos"><Calendario /></RequireRecurso> },
       { path: "cronogramas", element: <RequireRecurso r="cronogramas"><Cronogramas /></RequireRecurso> },
-      { path: "fornecedores", element: <RequireRecurso r="fornecedores"><Fornecedores /></RequireRecurso> },
+      // CADASTROS (27/11/2026): fornecedores e clientes, em subabas. O endereço antigo segue valendo.
+      { path: "cadastros", element: <RequireRecurso r="fornecedores"><Cadastros /></RequireRecurso> },
+      { path: "fornecedores", element: <Navigate to="/cadastros" replace /> },
       // O fluxo do processo da Pólobh (29/09/2026) — leitura para todo perfil,
       // como o Guia; a troca da imagem exige `configuracoes` dentro da tela.
       { path: "fluxograma", element: <RequireRecurso r="guia"><Fluxograma /></RequireRecurso> },
       { path: "configuracoes", element: <RequireRecurso r={["configuracoes", "checklists.padrao", "contratos.clausulas"]}><Configuracoes /></RequireRecurso> },
       { path: "logs", element: <RequireRecurso r="logs"><Logs /></RequireRecurso> },
-      // Acessos (padrão de Acessos LSPRO, 24/11/2026): usuários e grupos de permissão. Abre para
-      // quem vê uma das duas sub-abas; cada sub-aba confere a própria permissão por dentro.
       { path: "acessos", element: <RequireRecurso r={["acessos.usuarios", "acessos.grupos"]}><Acessos /></RequireRecurso> },
       { path: "guia", element: <RequireRecurso r="guia"><Guia /></RequireRecurso> },
       // O Help Desk usa o mesmo recurso do Guia: pedir ajuda é para todo mundo

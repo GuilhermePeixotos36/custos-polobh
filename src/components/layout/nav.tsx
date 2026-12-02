@@ -1,6 +1,69 @@
+import type { ReactNode } from "react";
 import type { Recurso } from "@/store/auth";
+import { MnAcessos, MnCalendario, MnConfiguracoes, MnFluxograma, MnFornecedores, MnGuia, MnLogs, MnProjetos, MnSuporte } from "./iconesMenu";
 
-/* O cabeçalho geral (NAV) virou a barra lateral: ver src/config/navegacao.ts (24/11/2026). */
+export interface NavItem {
+  to: string;
+  label: string;
+  /** Rótulo da barra de baixo, no celular (o espaço é de ~60px). */
+  rotuloCurto?: string;
+  icon: ReactNode;
+  recurso: Recurso;
+  /** Recursos alternativos: basta ter o principal OU um destes para o item aparecer. */
+  ou?: Recurso[];
+  /**
+   * Acende a bolinha vermelha de pendências neste item do menu.
+   *
+   * É por ITEM, e não pelo `recurso`: Calendário e Projetos usam o mesmo
+   * recurso de permissão, e por isso o Calendário herdava o número de Projetos
+   * sem ter uma única pendência para mostrar dentro dele — o quadro do ano é
+   * uma leitura de "quando cada projeto acontece", não uma lista de tarefas.
+   * Quem não declara, não conta.
+   */
+  pendencias?: boolean;
+  /**
+   * Este item abre um PAINEL sobre a tela, em vez de navegar.
+   *
+   * O Help Desk é o caso: quem pede ajuda está no meio de outra coisa, e trocar
+   * de tela faz a pessoa perder de vista justamente o que precisa descrever
+   * (ver `components/suporte/PainelSuporte`). O `to` continua existindo porque
+   * o e-mail de resposta aponta para ele — a rota abre o painel e devolve a
+   * pessoa para a tela de onde ela veio.
+   */
+  painel?: "suporte";
+}
+
+/**
+ * O CABEÇALHO GERAL — cinco botões, e só (revisão de 09/09/2026).
+ *
+ * A barra tinha sete itens e misturava duas coisas: o que se faz todo dia
+ * (Projetos, Calendário) com o que se administra de vez em quando (Áreas,
+ * Usuários, Logs) e com cadastros que já vivem dentro do projeto (Fornecedores).
+ * Na largura de um notebook os rótulos sumiam e sobrava uma fileira de ícones
+ * parecidos.
+ *
+ * Agora o topo diz só ONDE se está no aplicativo, e cada lugar tem a sua
+ * própria barra logo abaixo (ver `NAV_PROJETO` e `NAV_CONFIG`).
+ *
+ * O CALENDÁRIO vem primeiro porque é por ele que o dia começa: "o que acontece
+ * esta semana" antes de "onde está cada projeto".
+ */
+export const NAV: NavItem[] = [
+  { to: "/calendario", label: "Calendário Pólobh", rotuloCurto: "Calendário", icon: <MnCalendario />, recurso: "projetos" },
+  { to: "/projetos", label: "Projetos", icon: <MnProjetos />, recurso: "projetos", pendencias: true },
+  // O FLUXOGRAMA vem logo depois de Projetos (pedido de 29/09/2026).
+  { to: "/fluxograma", label: "Fluxograma", rotuloCurto: "Fluxo", icon: <MnFluxograma />, recurso: "guia" },
+  // O cadastro de fornecedores ganhou entrada no menu (27/11/2026): antes só se chegava nele por dentro de uma EC.
+  // Virou CADASTROS: fornecedores e clientes na mesma tela, em subabas.
+  { to: "/cadastros", label: "Cadastros", icon: <MnFornecedores />, recurso: "fornecedores" },
+  // A Coordenação não administra empresas e usuários, mas edita a lista padrão do check-list — por isso o `ou`.
+  { to: "/configuracoes", label: "Configurações", rotuloCurto: "Config.", icon: <MnConfiguracoes />, recurso: "configuracoes", ou: ["checklists.padrao", "contratos.clausulas"] },
+  // ACESSOS e LOGS no menu (padrão de Acessos e Logs, 26/11/2026): saíram de Configurações.
+  { to: "/acessos", label: "Acessos", icon: <MnAcessos />, recurso: "acessos.usuarios", ou: ["acessos.grupos"] },
+  { to: "/logs", label: "Logs", icon: <MnLogs />, recurso: "logs" },
+  { to: "/guia", label: "Guia do Aplicativo", rotuloCurto: "Guia", icon: <MnGuia />, recurso: "guia" },
+  { to: "/suporte", label: "Help Desk", rotuloCurto: "Suporte", icon: <MnSuporte />, recurso: "guia", painel: "suporte" },
+];
 
 /* ------------------------- os segundos cabeçalhos ------------------------- */
 
@@ -57,8 +120,6 @@ export const NAV_CONFIG: (SecaoNav & { rota: string })[] = [
   { key: "checklist", label: "Check-list", rota: "/configuracoes?aba=checklist", recurso: "configuracoes", ou: ["checklists.padrao"] },
   // Só o Administrador e a Direção de Produção (13/11/2026): a chave é marcada à mão na área.
   { key: "contratos", label: "Contratos", rota: "/configuracoes?aba=contratos", recurso: "contratos.clausulas" },
-  // "Áreas e permissões" e "Usuários" MUDARAM para a tela /acessos (padrão de Acessos, 24/11/2026).
   { key: "backup", label: "Back-up", rota: "/configuracoes?aba=backup", recurso: "configuracoes" },
   { key: "ia", label: "Consumo de IA", rota: "/configuracoes?aba=ia", recurso: "configuracoes" },
-  { key: "logs", label: "Logs do sistema", rota: "/logs", recurso: "logs" },
 ];

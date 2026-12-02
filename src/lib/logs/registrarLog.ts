@@ -1,4 +1,4 @@
-// LOGS — registrador do front (padrão LSPRO, 24/11/2026; modelo da skill `logs-padrao-lspro`).
+// Padrão de Logs — registrador do front. Copie para `src/lib/logs/registrarLog.ts`.
 //
 // A regra de ouro: log NUNCA derruba nem atrasa a operação — chamada sem await, qualquer falha
 // engolida, e se o banco ainda não tem a função (migration não aplicada) o registro se desliga
@@ -9,8 +9,8 @@
 // mensagem curta.
 //
 // ESTE ARQUIVO NÃO IMPORTA O CLIENTE SUPABASE e não lê nada no carregamento. O envio é INJETADO
-// por `configurarRegistroDeLogs`, chamado por quem cria o cliente (`src/lib/supabaseClient.ts`).
-// Não acrescente `import { supabase }` aqui: o módulo do cliente importa este (ponto de
+// por `configurarRegistroDeLogs`, chamado por quem cria o cliente (ver pontos-de-captura.md,
+// ponto 0). Não acrescente `import { supabase }` aqui: o módulo do cliente importa este (ponto de
 // captura 1), e o ciclo dá tela em branco conforme a ordem em que o empacotador junta os arquivos.
 //
 // Nada de visual: serve a qualquer design system.
@@ -191,8 +191,8 @@ function registradorDoApp() {
   if (!padrao) {
     padrao = criarRegistrador({
       enviar: (p) => rpcInjetada ? rpcInjetada("registrar_log", { p }) : Promise.resolve({ error: null }),
-      // A versão da publicação (vite.config.ts): diz se o erro veio de um build velho aberto numa aba.
-      appVersao: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : undefined,
+      // ADAPTAR (opcional): a versão do build, se o app expõe uma (commit curto, número da versão).
+      appVersao: import.meta.env.VITE_APP_VERSAO as string | undefined,
       // Sem navegador ou sem Supabase configurado (testes, preview) não há para onde mandar.
       ativo: () => typeof window !== "undefined" && rpcAtiva && rpcInjetada !== null,
     });
@@ -204,27 +204,17 @@ function registradorDoApp() {
 /** O caminho da página sem a query: filtro e token nunca vão para o log. */
 export function telaAtual(): string | undefined {
   if (typeof window === "undefined") return undefined;
-  return semSegredoNoCaminho(window.location.pathname) || undefined;
+  return window.location.pathname || undefined;
 }
 
 /**
- * As rotas públicas levam um segredo no caminho: o token do credenciamento é a credencial do
- * formulário em que o fornecedor manda dados bancários, e o log é lido por toda área com o recurso
- * `logs`. O caminho vai com o marcador no lugar do segredo. O banco repete a regra (`gravar_log`).
- */
-export function semSegredoNoCaminho(caminho: string): string {
-  return caminho
-    .replace(/^\/credenciamento\/[^/]+/, "/credenciamento/:token")
-    .replace(/^\/cronograma\/[^/]+/, "/cronograma/:slug");
-}
-
-/**
- * O front grava UM formato de tela: o caminho da rota. A Pólobh ainda não tem catálogo de telas;
- * quando o padrão de Acessos trouxer um (chaves como `admin.logs`), converta aqui a chave para a
- * primeira rota dela.
+ * O front grava UM formato de tela: o caminho da rota.
+ * ADAPTAR: se o app tem catálogo de telas (padrão de Acessos) e alguém passa a CHAVE
+ * (`admin.logs`), converta aqui para a primeira rota dela:
+ *   return telaPorChave(tela)?.rotas[0] ?? tela;
  */
 export function telaComoCaminho(tela: string | undefined): string | undefined {
-  return tela === undefined ? undefined : semSegredoNoCaminho(tela);
+  return tela;
 }
 
 /** Registra sem esperar e sem nunca falhar. A tela, se não vier, é a atual. */
@@ -261,14 +251,10 @@ export function registrarErroDeRequisicao(mensagem: string, codigo: string | und
   registrarLog({ categoria: "erro", nivel: "erro", acao: "erro_requisicao", resultado: "falha", mensagem, detalhe: { ...(codigo ? { codigo } : {}), ...(contexto ? { contexto } : {}) } });
 }
 
-/**
- * Erro de JavaScript: a mensagem e cinco linhas da pilha. Nada de dado de formulário. A primeira
- * linha da pilha do V8 repete a mensagem ("TypeError: …") e fica de fora: a mensagem já vai em
- * `mensagem`, que o banco mascara.
- */
+/** Erro de JavaScript: a mensagem e as cinco primeiras linhas da pilha. Nada de dado de formulário. */
 export function resumoDoErroJs(erro: unknown): { mensagem: string; pilha?: string } {
   if (erro instanceof Error) {
-    const pilha = erro.stack?.split("\n").slice(1, 6).join("\n");
+    const pilha = erro.stack?.split("\n").slice(0, 5).join("\n");
     return { mensagem: erro.message || erro.name, pilha };
   }
   return { mensagem: typeof erro === "string" ? erro : "Erro sem mensagem" };
@@ -295,15 +281,10 @@ export function instalarCapturaDeErrosJs(): void {
 
 // O login vira UM evento por sessão do navegador: o Supabase repete SIGNED_IN ao voltar para a
 // aba, e a renovação do token não é entrada. A marca morre com a aba (sessionStorage).
-const MARCA_LOGIN = "polobh.login_registrado";
+// ADAPTAR: prefixo do app na chave.
+const MARCA_LOGIN = "app.login_registrado";
 
-/**
- * Chame quando a entrada se confirma. Na Pólobh o único caminho é e-mail e senha
- * (`entrarComEmail`, em src/store/auth.ts), e ela só vale depois de o perfil carregar ATIVO — por
- * isso o login é registrado ali, e não no `SIGNED_IN` (que dispara também para a conta inativa que
- * o app derruba em seguida, e de novo na conferência de senha da troca de senha). A marca em
- * `sessionStorage` continua: protege de um segundo registro na mesma aba.
- */
+/** Chame no `SIGNED_IN` do `onAuthStateChange`. `metodo`: "senha" (único método do padrão). */
 export function registrarLoginUmaVez(metodo: string): void {
   try {
     if (sessionStorage.getItem(MARCA_LOGIN)) return;

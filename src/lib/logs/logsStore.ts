@@ -1,13 +1,10 @@
-// LOGS — leitura e regras puras da tela (padrão LSPRO, 24/11/2026; modelo da skill
-// `logs-padrao-lspro`).
+// Padrão de Logs — leitura e regras puras da tela (26/11/2026).
 //
 // A tela só lê pela RPC `consultar_logs`: ela confere a permissão e faz filtro, página, ordenação
-// e total no banco. Enquanto a migration 20261124120000_logs_padrao.sql não estiver aplicada (a
-// RPC não existe), a tela cai para a leitura da trilha antiga, `audit_log`, com um aviso — a
-// mesma tabela que a tela de Logs anterior lia, também filtrada e paginada no banco
-// (`consultarTrilhaAntiga`). Nada aqui é visual.
+// e total no banco. Nada aqui é visual; os rótulos são texto e a cor fica com o design system do app.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabaseClient";
+import { CATALOGO } from "@/config/acessos/catalogo";
 
 export type AbaLogs = "atividades" | "acessos" | "erros";
 export type NivelLog = "info" | "aviso" | "erro" | "critico";
@@ -16,7 +13,7 @@ export type OrigemLog = "app" | "banco" | "edge" | "rotina";
 
 export type ItemLog = {
   id: string;
-  /** "log" = `log_evento`; "auditoria" = a trilha antiga (`audit_log`) unida na consulta. */
+  /** "log" = `log_evento`; outro valor = a trilha própria do app unida na consulta. */
   fonte: string;
   em: string;
   categoria: string;
@@ -45,6 +42,7 @@ export const ABAS_LOGS: { value: AbaLogs; label: string }[] = [
 
 // --- Rótulos ----------------------------------------------------------------------------------
 
+// Ação sem rótulo aparece como a chave (é o caso das da trilha antiga, como "os.atualizar").
 const ROTULOS_ACAO: Record<string, string> = {
   login: "Entrou no app",
   logout: "Saiu do app",
@@ -59,15 +57,16 @@ const ROTULOS_ACAO: Record<string, string> = {
   usuario_liberado: "Usuário liberado",
   usuario_inativado: "Usuário inativado",
   senha_definida: "Senha definida pelo administrador",
+  senha_alterada: "Senha alterada pelo usuário",
+  senha_troca_recusada: "Troca de senha recusada",
   grupo_alterado: "Grupo de permissão alterado",
-  // Da trilha antiga (`audit_log`, gravada pelo `auditar()`): as chaves com ponto.
-  "auth.login": "Entrou no app",
-  "auth.logout": "Saiu do app",
-  "auth.senha": "Senha alterada",
-  "auth.senha.recusada": "Troca de senha recusada",
-  "auth.senha.redefinicao": "Redefinição de senha pedida",
-  "auth.senha.redefinida": "Senha redefinida pelo link",
-  "acesso.negado": "Acesso negado",
+  grupo_criado: "Grupo de permissão criado",
+  usuario_ativado: "Usuário ativado",
+  usuario_alterado: "Acesso do usuário alterado",
+  // Da auditoria genérica (PARTE 2 do banco.sql):
+  registro_criado: "Registro criado",
+  registro_alterado: "Registro alterado",
+  registro_excluido: "Registro excluído",
 };
 
 export const rotuloDaAcao = (acao: string): string => ROTULOS_ACAO[acao] ?? acao;
@@ -77,35 +76,13 @@ export const ROTULO_RESULTADO: Record<string, string> = { ok: "Ok", negado: "Neg
 export const ROTULO_ORIGEM_LOG: Record<string, string> = { app: "App", banco: "Banco", edge: "Servidor", rotina: "Rotina" };
 
 /**
- * A origem como a tela a mostra. A linha da trilha antiga (`audit_log`) é marcada: ela é gravada
- * pelo navegador e a policy dela só confere quem gravou (`user_id`), não o texto — não tem o mesmo
- * peso de um evento do `log_evento`.
+ * As telas do app para o filtro "Tela" e para mostrar o nome no lugar do caminho.
+ * O VALOR é o caminho da rota — o único formato que o log guarda.
+ * Montadas a partir do catálogo de Acessos.
  */
-export function rotuloDaOrigem(item: Pick<ItemLog, "fonte" | "origem">): string {
-  if (item.fonte === "auditoria") return "Trilha antiga";
-  return ROTULO_ORIGEM_LOG[item.origem ?? ""] ?? item.origem ?? "—";
-}
-
-/**
- * As telas do app para o filtro "Tela" e para mostrar o nome no lugar do caminho. O VALOR é o
- * caminho da rota — o único formato que o front grava. Montado a partir do `router.tsx` e do menu
- * (a Pólobh não tem catálogo de telas). As Edges gravam `edge/<função>`.
- */
-export const TELAS_DO_APP: { valor: string; rotulo: string }[] = [
-  { valor: "/calendario", rotulo: "Calendário" },
-  { valor: "/projetos", rotulo: "Projetos" },
-  { valor: "/estimativas", rotulo: "Estimativas de Custo" },
-  { valor: "/ordens", rotulo: "Ordens de Serviço" },
-  { valor: "/cronogramas", rotulo: "Cronogramas" },
-  { valor: "/fornecedores", rotulo: "Fornecedores" },
-  { valor: "/fluxograma", rotulo: "Fluxograma" },
-  { valor: "/configuracoes", rotulo: "Configurações" },
-  { valor: "/logs", rotulo: "Logs" },
-  { valor: "/guia", rotulo: "Guia de uso" },
-  { valor: "/suporte", rotulo: "Suporte" },
-  { valor: "/login", rotulo: "Login" },
-  { valor: "/nova-senha", rotulo: "Nova senha" },
-];
+export const TELAS_DO_APP: { valor: string; rotulo: string }[] = CATALOGO.flatMap((m) => m.telas)
+  .filter((t) => t.rotas.length > 0)
+  .map((t) => ({ valor: t.rotas[0], rotulo: t.chave.startsWith("acessos.") ? "Acessos" : t.rotulo }));
 
 export function opcoesDeTela(telas: { valor: string; rotulo: string }[] = TELAS_DO_APP): { valor: string; rotulo: string }[] {
   return telas
@@ -125,12 +102,13 @@ export function rotuloDaTela(tela: string | null | undefined, telas: { valor: st
 }
 
 /**
- * O que o filtro "Tela" manda ao banco em `telas`. A Pólobh não tem catálogo de telas (não há
- * chave como `acessos.usuarios` para acrescentar): vai só o caminho. Quando o padrão de Acessos
- * trouxer o catálogo, acrescente aqui as chaves da rota.
+ * O que o filtro "Tela" manda ao banco (`telas`): o caminho e, se o app tem catálogo de telas, as
+ * CHAVES do catálogo daquela rota. O log tem os dois vocabulários — o front grava o caminho, e o
+ * banco e a Edge às vezes gravam a chave (`acessos.usuarios`) —, e o banco casa por esta lista.
  */
 export function telasDoFiltro(caminho: string): string[] {
-  return [caminho];
+  const chaves = CATALOGO.flatMap((m) => m.telas).filter((t) => t.rotas.includes(caminho)).map((t) => t.chave);
+  return [caminho, ...chaves];
 }
 
 // --- Filtros → RPC ----------------------------------------------------------------------------
@@ -170,9 +148,9 @@ export function hojeISO(agora: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(agora);
 }
 
-/** Últimos N dias (7 por padrão), hoje incluído. */
-export function periodoPadrao(hoje: string, dias = DIAS_JANELA_PADRAO): { inicio: string; fim: string } {
-  return { inicio: addDias(hoje, -(dias - 1)), fim: hoje };
+/** Últimos 7 dias, hoje incluído. */
+export function periodoPadrao(hoje: string): { inicio: string; fim: string } {
+  return { inicio: addDias(hoje, -(DIAS_JANELA_PADRAO - 1)), fim: hoje };
 }
 
 export function filtrosIniciais(hoje: string, aba: AbaLogs = "atividades"): FiltrosLogs {
@@ -190,68 +168,21 @@ export function filtrosAtivos(f: FiltrosLogs): number {
   return [f.usuarioId, f.nivel, f.resultado, f.tela, f.origem, f.correlacao].filter(Boolean).length;
 }
 
-/** Os filtros do painel zerados ("Limpar filtros"): período e busca ficam. */
-export function semFiltrosDoPainel(f: FiltrosLogs): FiltrosLogs {
-  return { ...f, usuarioId: "", nivel: "", resultado: "", tela: "", origem: "", correlacao: "", pagina: 1 };
-}
-
 /**
- * Os filtros da consulta que moram no FUNIL de uma coluna da lista (24/11/2026: lista com funil
- * não tem botão "Filtros"). Usuário → coluna Usuário; tela → "Alvo / tela"; origem → Origem; e a
- * coluna de situação, que é Nível na aba Erros e Resultado nas outras.
- *
- * O outro dos dois (Resultado na aba Erros, Nível nas outras) não tem coluna naquela aba: fica
- * como controle sempre à vista na barra (`filtroDeSituacaoForaDaColuna`), nunca escondido.
- */
-export type FiltroDeColunaLogs = "usuarioId" | "tela" | "nivel" | "resultado" | "origem";
-
-/** O filtro que a coluna de situação mostra nesta aba. */
-export function filtroDaColunaDeSituacao(aba: AbaLogs): "nivel" | "resultado" {
-  return aba === "erros" ? "nivel" : "resultado";
-}
-
-/** O filtro de situação que, nesta aba, não tem coluna (e por isso fica à vista na barra). */
-export function filtroDeSituacaoForaDaColuna(aba: AbaLogs): "nivel" | "resultado" {
-  return aba === "erros" ? "resultado" : "nivel";
-}
-
-export function filtrosDeColunaDaAba(aba: AbaLogs): FiltroDeColunaLogs[] {
-  return ["usuarioId", "tela", filtroDaColunaDeSituacao(aba), "origem"];
-}
-
-/** Quantos funis estão ligados — o número do "Limpar filtros (N)" da barra. */
-export function filtrosDeColunaAtivosDosLogs(f: FiltrosLogs): number {
-  return filtrosDeColunaDaAba(f.aba).filter((k) => f[k].trim() !== "").length;
-}
-
-/** Desliga os funis da aba (o "Limpar filtros (N)" da barra); período, busca, correlação e o filtro à vista ficam. */
-export function semFiltrosDeColuna(f: FiltrosLogs): FiltrosLogs {
-  const limpo = { ...f, pagina: 1 };
-  for (const k of filtrosDeColunaDaAba(f.aba)) limpo[k] = "";
-  return limpo;
-}
-
-/** Limites do período em ISO com fuso de Brasília (UTC−3, sem horário de verão desde 2019). */
-function limitesDoPeriodo(f: FiltrosLogs): { de: string; ate: string } {
-  const { inicio, fim } = limitarPeriodo(f.inicio, f.fim);
-  return { de: `${inicio}T00:00:00-03:00`, ate: `${fim}T23:59:59.999-03:00` };
-}
-
-/**
- * Os parâmetros da RPC `consultar_logs`. Filtro vazio nem entra no corpo. A tela vai em `tela`
- * (o banco casa também a sub-rota: "/projetos" acha "/projetos/<id>") e em `telas`.
+ * Os parâmetros da RPC `consultar_logs`. O dia vai de 00:00 a 23:59:59 no horário de Brasília
+ * (UTC−3, sem horário de verão desde 2019); filtro vazio nem entra no corpo.
  */
 export function parametrosDaConsulta(f: FiltrosLogs, porPagina = POR_PAGINA): Record<string, unknown> {
+  const { inicio, fim } = limitarPeriodo(f.inicio, f.fim);
   const opcional = (valor: string) => (valor.trim() ? valor.trim() : undefined);
-  const tela = opcional(f.tela);
   return {
     aba: f.aba,
-    ...limitesDoPeriodo(f),
+    de: `${inicio}T00:00:00-03:00`,
+    ate: `${fim}T23:59:59.999-03:00`,
     usuarioId: opcional(f.usuarioId),
     nivel: opcional(f.nivel),
     resultado: opcional(f.resultado),
-    tela,
-    telas: tela ? telasDoFiltro(tela) : undefined,
+    telas: opcional(f.tela) ? telasDoFiltro(f.tela.trim()) : undefined,
     origem: opcional(f.origem),
     busca: opcional(f.busca),
     correlacao: opcional(f.correlacao),
@@ -261,13 +192,8 @@ export function parametrosDaConsulta(f: FiltrosLogs, porPagina = POR_PAGINA): Re
   };
 }
 
-/**
- * Antes e depois de uma alteração, quando o detalhe os traz. Evento que o próprio navegador gravou
- * (`log_evento` com origem 'app') nunca é "alteração de cadastro": um cliente poderia mandar
- * `{ antes, depois }` no detalhe, e a tela mostraria como se fosse.
- */
+/** Antes e depois de uma alteração, quando o detalhe os traz (auditoria genérica ou trilha do app). */
 export function antesEDepois(item: ItemLog): { antes: unknown; depois: unknown } | null {
-  if (item.fonte === "log" && item.origem === "app") return null;
   if (!item.detalhe || typeof item.detalhe !== "object") return null;
   const d = item.detalhe as { antes?: unknown; depois?: unknown };
   if (d.antes === undefined && d.depois === undefined) return null;
@@ -279,24 +205,21 @@ export function antesEDepois(item: ItemLog): { antes: unknown; depois: unknown }
 // Cliente sem tipos: a função pode ainda não estar nos tipos gerados do banco.
 const bd = supabase as unknown as SupabaseClient;
 
-/** A migration dos logs não foi aplicada neste ambiente. */
+/** A migration dos logs não foi aplicada neste ambiente: a tela avisa em vez de falhar. */
 export class LogsIndisponiveis extends Error {
   constructor() { super("Os logs ainda não estão disponíveis neste ambiente."); }
 }
 
 export function funcaoAusente(erro: { message?: string; code?: string; status?: number } | null | undefined): boolean {
   if (!erro) return false;
-  // Só "a função não existe" (PGRST202). Banco fora do ar ou cache de schema recarregando é outro
-  // erro: não pode prender a sessão na leitura de reserva.
-  return erro.code === "PGRST202" || /could not find the function/i.test(erro.message ?? "");
+  return erro.code === "PGRST202" || erro.status === 404 || /could not find the function|schema cache/i.test(erro.message ?? "");
 }
 
 /**
- * O que a consulta devolve. `auditoriaIncluida` = `false` quando quem consulta não pode auditar e a
- * trilha antiga ficou de fora da aba Atividades (a tela avisa). `reserva` = a RPC não existe ainda
- * e a resposta veio da leitura direta da `audit_log` (a tela avisa).
+ * O que a RPC devolve. `auditoriaIncluida` só vem como boolean no app que une uma trilha própria
+ * na aba Atividades: `false` = quem consulta não pode auditar e a trilha ficou de fora (a tela avisa).
  */
-export type RespostaDeLogs = { total: number; itens: ItemLog[]; auditoriaIncluida?: boolean; reserva?: boolean };
+export type RespostaDeLogs = { total: number; itens: ItemLog[]; auditoriaIncluida?: boolean };
 export type Consultar = (filtros: FiltrosLogs, porPagina?: number) => Promise<RespostaDeLogs>;
 
 export const consultarLogs: Consultar = async (filtros, porPagina = POR_PAGINA) => {
@@ -305,7 +228,7 @@ export const consultarLogs: Consultar = async (filtros, porPagina = POR_PAGINA) 
     const e = error as { message?: string; code?: string; status?: number };
     if (funcaoAusente(e)) throw new LogsIndisponiveis();
     // 42501 (sem permissão) e 22023 (parâmetro inválido) trazem o motivo em português: vale a
-    // mensagem do banco. O resto vira a frase genérica (o motivo técnico não ajuda quem lê).
+    // mensagem do banco. No resto, a mensagem genérica.
     throw new Error((e.code === "42501" || e.code === "22023") && e.message ? e.message : "Não foi possível carregar os logs.");
   }
   const bruto = (data ?? { total: 0, itens: [] }) as Partial<RespostaDeLogs>;
@@ -317,102 +240,13 @@ export const consultarLogs: Consultar = async (filtros, porPagina = POR_PAGINA) 
   };
 };
 
-// --- Reserva: a trilha antiga, enquanto a migration não sobe ------------------------------------
-
-/** As categorias da `audit_log` que são de acesso (as demais vão para Atividades). */
-export const CATEGORIAS_DE_ACESSO_ANTIGAS = ["Autenticação", "Acesso"] as const;
-
-/**
- * A busca entra num filtro `or(...)` do PostgREST, onde vírgula, parêntese, aspas, asterisco e
- * barra mudam o sentido da expressão. Eles saem da busca (o resto é procurado como texto).
- */
-export function buscaSeguraParaOr(busca: string): string {
-  return busca.replace(/[,()*"'\\%_:]/g, " ").replace(/\s+/g, " ").trim();
-}
-
-type LinhaAntiga = {
-  id: string; ts: string; nivel: string; categoria: string; acao: string; mensagem: string;
-  usuario: string | null; papel: string | null; user_id: string | null; alvo_id: string | null;
-};
-
-/** Uma linha da `audit_log` no formato da tela — o mesmo mapeamento da união na RPC. */
-export function itemDaTrilhaAntiga(l: LinhaAntiga, aba: AbaLogs): ItemLog {
-  const nivel = ["info", "aviso", "erro"].includes(l.nivel) ? l.nivel : "info";
-  const resultado = /negad|recusad/i.test(l.acao) ? "negado" : nivel === "erro" ? "falha" : "ok";
-  const detalhe: Record<string, string> = {};
-  if (l.categoria) detalhe.categoria = l.categoria;
-  if (l.papel) detalhe.papel = l.papel;
-  return {
-    id: `auditoria:${l.id}`, fonte: "auditoria", em: l.ts,
-    categoria: aba === "acessos" ? "acesso" : aba === "erros" ? "erro" : "atividade",
-    nivel, acao: l.acao, resultado, atorId: l.user_id, atorNome: l.usuario ?? "",
-    alvoTipo: l.categoria ?? null, alvoId: l.alvo_id, alvoRotulo: null, tela: null, origem: "app",
-    mensagem: l.mensagem, detalhe: Object.keys(detalhe).length ? detalhe : null, ip: null, userAgent: null, correlacao: null,
-  };
-}
-
-/**
- * A `audit_log` lida direto, com filtro, ordem e página no banco. As abas se dividem assim:
- * Erros = nível erro; Acessos = categorias "Autenticação" e "Acesso"; Atividades = o resto. Os
- * filtros que a trilha antiga não guarda (resultado, tela, origem, correlação) não se aplicam.
- * A RLS da `audit_log` só deixa o Administrador ler: para os demais a lista vem vazia.
- */
-export const consultarTrilhaAntiga: Consultar = async (f, porPagina = POR_PAGINA) => {
-  const { de, ate } = limitesDoPeriodo(f);
-  const acessos = `(${CATEGORIAS_DE_ACESSO_ANTIGAS.map((c) => `"${c}"`).join(",")})`;
-  let q = bd
-    .from("audit_log")
-    .select("id, ts, nivel, categoria, acao, mensagem, usuario, papel, user_id, alvo_id", { count: "exact" })
-    .gte("ts", de)
-    .lte("ts", ate);
-  if (f.aba === "erros") q = q.eq("nivel", "erro");
-  else {
-    q = q.neq("nivel", "erro");
-    q = f.aba === "acessos" ? q.in("categoria", [...CATEGORIAS_DE_ACESSO_ANTIGAS]) : q.not("categoria", "in", acessos);
-  }
-  if (f.usuarioId.trim()) q = q.eq("user_id", f.usuarioId.trim());
-  if (f.nivel.trim()) q = q.eq("nivel", f.nivel.trim());
-  const busca = buscaSeguraParaOr(f.busca);
-  if (busca) {
-    q = q.or(["mensagem", "acao", "usuario", "categoria"].map((c) => `${c}.ilike.*${busca}*`).join(","));
-  }
-  const pagina = Math.min(100000, Math.max(1, f.pagina));
-  const desde = (pagina - 1) * porPagina;
-  const { data, error, count } = await q
-    .order("ts", { ascending: f.ordem === "em_asc" })
-    .order("id", { ascending: true })
-    .range(desde, desde + porPagina - 1);
-  if (error) throw new Error("Não foi possível carregar os logs.");
-  return {
-    total: count ?? 0,
-    itens: ((data ?? []) as LinhaAntiga[]).map((l) => itemDaTrilhaAntiga(l, f.aba)),
-    reserva: true,
-  };
-};
-
-/** Depois que a RPC respondeu "não existo", a sessão não pergunta de novo a cada filtro. */
-let semRpcNestaSessao = false;
-
-/** A consulta da tela: a RPC nova; sem ela (migration pendente), a trilha antiga. */
-export const consultarComReserva: Consultar = async (filtros, porPagina = POR_PAGINA) => {
-  if (!semRpcNestaSessao) {
-    try {
-      return await consultarLogs(filtros, porPagina);
-    } catch (erro) {
-      if (!(erro instanceof LogsIndisponiveis)) throw erro;
-      semRpcNestaSessao = true;
-    }
-  }
-  return consultarTrilhaAntiga(filtros, porPagina);
-};
-
 /**
  * Todas as páginas do filtro, até o teto de 5.000 linhas. `cortou` diz que havia mais — quem
  * exporta avisa, em vez de entregar um arquivo incompleto como se fosse inteiro.
  */
 export async function coletarParaExportar(
   filtros: FiltrosLogs,
-  consultar: Consultar = consultarComReserva,
+  consultar: Consultar = consultarLogs,
   teto = TETO_EXPORTACAO,
 ): Promise<{ itens: ItemLog[]; total: number; cortou: boolean }> {
   const itens: ItemLog[] = [];
@@ -424,17 +258,4 @@ export async function coletarParaExportar(
     if (r.itens.length < POR_PAGINA_EXPORTACAO || itens.length >= total) break;
   }
   return { itens: itens.slice(0, teto), total, cortou: total > teto };
-}
-
-/** Os usuários do app para o filtro (id → nome, A→Z). Falha = lista vazia: a busca acha pelo nome. */
-export async function carregarUsuariosDoFiltro(): Promise<{ valor: string; rotulo: string }[]> {
-  try {
-    const { data, error } = await bd.from("perfis").select("id, nome").order("nome");
-    if (error || !data) return [];
-    return (data as { id: string; nome: string | null }[])
-      .map((p) => ({ valor: p.id, rotulo: p.nome?.trim() || "Sem nome" }))
-      .sort((a, b) => a.rotulo.localeCompare(b.rotulo, "pt-BR"));
-  } catch {
-    return [];
-  }
 }

@@ -1,3 +1,4 @@
+import { useAbreNoTab } from "@/hooks/useNavegacaoPorTeclado";
 import { useEffect, useRef, useState } from "react";
 import {
   DndContext,
@@ -20,8 +21,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Input, AutoTextarea, Select, CurrencyInput, NumberInput, Button, classeCampoStatus, MarcaObrigatorio } from "@/components/ui";
 import { IcGrip, IcChevron, IcPlus, IcEyeOff, IcTrash, IcSpark, IcCheck, IcBack } from "@/components/icons";
-import { SeletorFornecedor } from "@/components/SeletorFornecedor";
-import { linhaComFornecedor } from "@/domain/cadastroFornecedor";
+import { FornecedorField } from "@/components/FornecedorField";
 import { RichTextField } from "@/components/RichTextField";
 import { ObservacoesThread } from "@/components/ObservacoesPopup";
 import { ResumoPropostaModal } from "@/components/ResumoPropostaModal";
@@ -40,10 +40,12 @@ import {
 } from "@/domain/fornecedoresItem";
 import { grupoVisivel, ocultarTudo, ocultosPorGrupo, reexibirItens, totalOcultos } from "@/domain/ocultosEc";
 import { destacarElemento, seguirElemento, idAncoraPendencia, idCampoDescricaoCompleta, idCampoPendencia, idGrupoEc } from "@/lib/destaque";
+import { aoFocarPendencia } from "@/lib/focoPendencia";
+import { destinoDaOsAoExcluir, fraseDoDestino, ossVivasDoItem } from "@/domain/osAoSalvarEc";
 import { aprovarLinha, faltasParaEmitirOs, reverterAprovacaoLinha, opcaoNaoSeAplica, OPCOES_VALOR_ITEM, bvVazio, bvDaLinha, bvExigeJustificativa, limitarBvPercentual, BV_PADRAO_PERCENTUAL } from "@/domain/calc";
 import { flags } from "@/lib/flags";
 import { brl, cx } from "@/lib/format";
-import type { BvItem, EcLinha, Fornecedor, ModalidadeProjeto, Observacao, OpcaoValorDefinida, StatusAprovacao, StatusOs } from "@/data/types";
+import type { BvItem, EcLinha, Fornecedor, ModalidadeProjeto, Observacao, OpcaoValorDefinida, Os, StatusAprovacao, StatusOs } from "@/data/types";
 import type { Sugestoes } from "@/domain/sugestoes";
 
 /** Opções de status de OS e de Contrato — a mesma lista nos dois campos. */
@@ -138,6 +140,8 @@ function nomeGrupoUnico(base: string, grupos: Grupo[]): string {
 const containerDoItem = (grupos: Grupo[], itemId: string) =>
   grupos.find((g) => g.itens.some((i) => i.id === itemId))?.nome;
 
+const SEM_OSS: Os[] = [];
+
 interface Props {
   linhas: EcLinha[];
   onChange: (linhas: EcLinha[]) => void;
@@ -152,15 +156,20 @@ interface Props {
    * mesmo que o badge da EC e o navegador: "o que é seu", não "o que existe".
    */
   pendenciasPorLinha?: Record<string, number>;
-  /** Um fornecedor acabou de ser cadastrado pelo "+" de uma linha: a tela recarrega o cadastro. */
-  onFornecedorCadastrado?: (f: Fornecedor) => void;
+  onValidarFornecedor: (cnpj: string) => Promise<string | null>;
   /** Modalidade ATUAL do projeto: define o modelo oferecido em "Adicionar grupo / item". */
   modalidade?: ModalidadeProjeto;
+  /**
+   * As OS desta EC (27/11/2026). É por elas — e não mais pelo status do item —
+   * que a EC sabe se pode excluir: item de OS arquivada sai sem pergunta, e
+   * item de OS viva sai dizendo o que acontece com a OS (ver `osAoSalvarEc`).
+   */
+  oss?: Os[];
 }
 
 export function EcGrupos({
   linhas, onChange, verFinanceiro, fornecedores, usuarios, sugestoes,
-  pendenciasPorLinha = {}, onFornecedorCadastrado, modalidade = "",
+  pendenciasPorLinha = {}, onValidarFornecedor, modalidade = "", oss = SEM_OSS,
 }: Props) {
   const [grupos, setGrupos] = useState<Grupo[]>(() => agruparVinculados(agrupar(linhas)));
   const [expandido, setExpandido] = useState<Record<string, boolean>>({});
@@ -186,6 +195,18 @@ export function EcGrupos({
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const isExp = (id: string) => expandido[id] ?? false;
+  // A pílula de pendências aponta um item de grupo recolhido: o grupo abre, senão
+  // a linha não existe na tela e o salto não mostra nada (27/11/2026). Devolve
+  // `false`: quem atende o salto é a conversa do item, que monta ao abrir.
+  useEffect(
+    () =>
+      aoFocarPendencia((alvo) => {
+        const grupo = gruposRef.current.find((g) => g.itens.some((l) => l.id === alvo.ancora));
+        if (grupo) setExpandido((e) => (e[grupo.id] ? e : { ...e, [grupo.id]: true }));
+        return false;
+      }),
+    []
+  );
   const toggle = (id: string) => setExpandido((e) => ({ ...e, [id]: !(e[id] ?? false) }));
   const expandirTodos = (v: boolean) => setExpandido(Object.fromEntries(grupos.map((g) => [g.id, v])));
 
@@ -257,11 +278,10 @@ export function EcGrupos({
       const principal = todasLinhas().find((l) => l.id === principalId);
       const vinc = todasLinhas().find((l) => l.id === id);
       if (!principal || !vinc) return;
-      const impede = motivoQueImpedeExcluir(vinc);
-      if (impede) return toast(impede, "warning");
+      const comOs = consequenciasParaAsOs([vinc]);
       const ok = await confirmar({
-        titulo: "Tirar este fornecedor do item?",
-        mensagem: `${vinc.fornecedorRazao || "O fornecedor sem nome"} sai do item${vinc.valorPolobh ? ` e os ${brl(vinc.valorPolobh)} voltam para o item principal` : ""}. Vale ao salvar a EC.`,
+        titulo: comOs.length ? "Tirar este fornecedor do item e mexer na OS dele?" : "Tirar este fornecedor do item?",
+        mensagem: `${vinc.fornecedorRazao || "O fornecedor sem nome"} sai do item${vinc.valorPolobh ? ` e os ${brl(vinc.valorPolobh)} voltam para o item principal` : ""}.${comOs.length ? `\n\n${comOs.join("\n")}\n\n` : " "}Vale ao salvar a EC.`,
         confirmarTexto: "Tirar fornecedor",
         tom: "danger",
       });
@@ -330,17 +350,15 @@ export function EcGrupos({
     if (!alvo) return;
     // Fornecedores vinculados saem junto com o item principal.
     const juntos = alvo.divisao ? grupos.flatMap((g) => g.itens).filter((i) => i.id !== id && i.divisao === alvo.divisao) : [];
-    const impede = [alvo, ...juntos].map(motivoQueImpedeExcluir).find(Boolean) ?? null;
-    if (impede) {
-      toast(impede, "warning");
-      return;
-    }
+    const comOs = consequenciasParaAsOs([alvo, ...juntos]);
     const grupo = grupos.find((g) => g.itens.some((i) => i.id === id))!;
     const ultimo = grupo.itens.length === 1;
     const ok = await confirmar({
-      titulo: "Excluir este item?",
-      mensagem: `“${alvo.item || "Item sem nome"}” será removido da EC${ultimo ? ", e o grupo " + grupo.nome + " também, por ficar sem itens" : ""}. A exclusão vale ao salvar a EC.`,
-      confirmarTexto: "Excluir item",
+      titulo: comOs.length ? "Excluir este item e mexer na OS dele?" : "Excluir este item?",
+      mensagem:
+        `“${alvo.item || "Item sem nome"}” será removido da EC${ultimo ? ", e o grupo " + grupo.nome + " também, por ficar sem itens" : ""}.` +
+        (comOs.length ? `\n\n${comOs.join("\n")}\n\nTudo isso acontece ao salvar a EC.` : " A exclusão vale ao salvar a EC."),
+      confirmarTexto: comOs.length ? "Excluir item e seguir com a OS" : "Excluir item",
       tom: "danger",
     });
     if (!ok) return;
@@ -354,16 +372,14 @@ export function EcGrupos({
   const excluirGrupo = async (grupoId: string) => {
     const grupo = grupos.find((g) => g.id === grupoId);
     if (!grupo) return;
-    const impede = grupo.itens.map(motivoQueImpedeExcluir).find(Boolean);
-    if (impede) {
-      toast(impede, "warning");
-      return;
-    }
+    const comOs = consequenciasParaAsOs(grupo.itens);
     const n = grupo.itens.length;
     const ok = await confirmar({
-      titulo: "Excluir este grupo?",
-      mensagem: `O grupo ${grupo.nome} e ${n === 1 ? "o seu 1 item" : `os seus ${n} itens`} serão removidos da EC. A exclusão vale ao salvar a EC.`,
-      confirmarTexto: "Excluir grupo",
+      titulo: comOs.length ? "Excluir este grupo e mexer nas OS dele?" : "Excluir este grupo?",
+      mensagem:
+        `O grupo ${grupo.nome} e ${n === 1 ? "o seu 1 item" : `os seus ${n} itens`} serão removidos da EC.` +
+        (comOs.length ? `\n\n${comOs.join("\n")}\n\nTudo isso acontece ao salvar a EC.` : " A exclusão vale ao salvar a EC."),
+      confirmarTexto: comOs.length ? "Excluir grupo e seguir com as OS" : "Excluir grupo",
       tom: "danger",
     });
     if (!ok) return;
@@ -551,12 +567,30 @@ export function EcGrupos({
   const todosPendentesMarcados =
     pendentesAprovacao.length > 0 && pendentesAprovacao.every((l) => selecionados.has(l.id)) && totalSelecionados === pendentesAprovacao.length;
 
-  /** Item com OS emitida (ou a reemitir) não se apaga nem se oculta: a OS perderia o vínculo. */
-  const itemTemOs = (l: EcLinha) => l.statusOs === "OK" || l.statusOs === "Emitir Nova Versão";
-  const motivoQueImpedeExcluir = (l: EcLinha): string | null =>
-    itemTemOs(l) ? `O item “${l.item || "sem nome"}” já tem OS (${l.statusOs}). Resolva a OS antes de excluí-lo.` : null;
-  const motivoQueImpedeOcultar = (l: EcLinha): string | null =>
-    itemTemOs(l) ? `O item “${l.item || "sem nome"}” já tem OS (${l.statusOs}) e não pode ser ocultado.` : null;
+  /**
+   * Item com OS VIVA (ativa ou emitida) não se oculta: a OS continuaria valendo
+   * para um item que sumiu da EC. Quem decide é a OS de verdade, e não o status
+   * do item (27/11/2026) — item cuja OS foi arquivada está livre.
+   */
+  const itemTemOs = (l: EcLinha) => ossVivasDoItem(l.id, oss).length > 0;
+  const motivoQueImpedeOcultar = (l: EcLinha): string | null => {
+    const viva = ossVivasDoItem(l.id, oss)[0];
+    return viva ? `O item “${l.item || "sem nome"}” está na OS “${viva.numero}” (${viva.status}) e não pode ser ocultado.` : null;
+  };
+  /**
+   * EXCLUIR ITEM COM OS (27/11/2026). Não trava mais: a confirmação diz o que
+   * acontece com cada OS viva que cobre os itens que estão saindo — arquivada,
+   * nova versão sem o item, ou só perde o item — e isso é feito quando a EC for
+   * salva (ver `planoOsAoSalvarEc`). Devolve as frases, uma por OS.
+   */
+  const consequenciasParaAsOs = (saindo: EcLinha[]): string[] => {
+    const removidos = new Set(saindo.map((l) => l.id));
+    const existentes = new Set(grupos.flatMap((g) => g.itens).map((l) => l.id).filter((id) => !removidos.has(id)));
+    return oss.flatMap((o) => {
+      const destino = destinoDaOsAoExcluir(o, removidos, existentes);
+      return destino ? [fraseDoDestino(o, destino)] : [];
+    });
+  };
 
   /** Oculta um item: ele some da tela (volta pelo popup "Ocultos"). */
   const setOcultoItem = (id: string, oculto: boolean) => {
@@ -684,7 +718,7 @@ export function EcGrupos({
       {totalSelecionados > 0 && (
         <div className="sticky top-[calc(var(--altura-topnav)+var(--altura-cabecalho)+8px)] z-10 space-y-1.5 rounded-btn border border-primary bg-primary-soft px-3 py-2 shadow-card">
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm font-bold text-brand-forte">
+            <span className="text-[13px] font-extrabold text-primary-dark">
               {totalSelecionados} {totalSelecionados === 1 ? "item selecionado" : "itens selecionados"}
             </span>
             <Button
@@ -711,7 +745,7 @@ export function EcGrupos({
                 Reverter para Pendente ({jaAprovados.length})
               </Button>
             )}
-            <button type="button" onClick={limparSelecao} className="ml-auto text-xs font-bold text-ink-2 hover:text-ink">
+            <button type="button" onClick={limparSelecao} className="ml-auto text-[12.5px] font-bold text-ink-2 hover:text-ink">
               Limpar seleção
             </button>
           </div>
@@ -719,7 +753,7 @@ export function EcGrupos({
           {/* Os três status, um a um: o atalho acima faz o par mais comum
               (aprovar + liberar OS); aqui se muda só o que se quer mudar. */}
           <div className="flex items-center gap-2 flex-wrap border-t border-primary/20 pt-1.5">
-            <span className="text-xs font-semibold text-brand-forte">
+            <span className="text-[11px] font-extrabold uppercase tracking-[0.05em] text-primary-dark/80">
               Alterar em massa
             </span>
             <SeletorEmMassa
@@ -742,9 +776,9 @@ export function EcGrupos({
           {/* Prévia do efeito: o que sai pronto para OS e o que ainda vai travar.
               Evita a descoberta tardia na tela de emissão. */}
           {aAprovar.length > 0 && (
-            <div className="text-xs font-bold text-ink-2 leading-snug">
+            <div className="text-[12px] font-bold text-ink-2 leading-snug">
               {liberadosPrevistos > 0 && (
-                <span className="text-brand-forte">
+                <span className="text-primary-dark">
                   {liberadosPrevistos} {liberadosPrevistos === 1 ? "item fica pronto" : "itens ficam prontos"} para emitir OS
                 </span>
               )}
@@ -758,7 +792,7 @@ export function EcGrupos({
             </div>
           )}
           {jaAprovados.length > 0 && (
-            <div className="text-xs font-bold text-ink-3 leading-snug">
+            <div className="text-[12px] font-bold text-ink-3 leading-snug">
               {jaAprovados.length} {jaAprovados.length === 1 ? "item já aprovado" : "itens já aprovados"} — a aprovação não os altera.
             </div>
           )}
@@ -769,7 +803,7 @@ export function EcGrupos({
         <Button variant="secondary" size="sm" icon={<IcPlus width={16} height={16} />} onClick={() => setPopupAdicionar(true)}>
           Adicionar grupo / item
         </Button>
-        <div className="flex items-center gap-3 text-sm font-bold text-ink-2">
+        <div className="flex items-center gap-3 text-[13px] font-bold text-ink-2">
           {pendentesAprovacao.length > 0 && (
             <>
               <button
@@ -844,7 +878,7 @@ export function EcGrupos({
                 onSelecionarGrupo={(marcar) => alternarSelecaoGrupo(g.id, marcar)}
                 onMoverItem={(itemId, direcao) => moverItem(g.id, itemId, direcao)}
                 onMoverGrupo={(direcao) => moverGrupo(g.id, direcao)}
-                onFornecedorCadastrado={onFornecedorCadastrado}              />
+                onValidarFornecedor={onValidarFornecedor}              />
             ))}
           </div>
         </SortableContext>
@@ -852,18 +886,18 @@ export function EcGrupos({
         {/* Card flutuante que acompanha o cursor */}
         <DragOverlay dropAnimation={{ duration: 200, easing: "cubic-bezier(0.18, 0.67, 0.6, 1.22)" }}>
           {itemAtivo ? (
-            <div className="rounded-btn border-2 border-primary bg-white shadow-(--sombra-flutuante) px-3 py-2 opacity-90 rotate-1 flex items-center gap-2 min-w-[260px]">
+            <div className="rounded-btn border-2 border-primary bg-white shadow-2xl px-3 py-2 opacity-90 rotate-1 flex items-center gap-2 min-w-[260px]">
               <IcGrip width={18} height={18} className="text-primary" />
               <div className="min-w-0">
-                <div className="text-sm font-bold text-ink truncate">{itemAtivo.item || "Item"}</div>
-                {itemAtivo.descricao && <div className="text-xs text-ink-2 truncate">{itemAtivo.descricao}</div>}
+                <div className="text-[13.5px] font-bold text-ink truncate">{itemAtivo.item || "Item"}</div>
+                {itemAtivo.descricao && <div className="text-[12px] text-ink-2 truncate">{itemAtivo.descricao}</div>}
               </div>
             </div>
           ) : grupoAtivo ? (
-            <div className="rounded-card border-2 border-primary bg-white shadow-(--sombra-flutuante) px-3 py-3 opacity-90 rotate-1 flex items-center gap-2">
+            <div className="rounded-card border-2 border-primary bg-white shadow-2xl px-3 py-3 opacity-90 rotate-1 flex items-center gap-2">
               <IcGrip width={20} height={20} className="text-primary" />
-              <span className="text-base font-bold uppercase text-ink">{grupoAtivo.nome}</span>
-              <span className="text-xs font-bold text-ink-3 bg-muted rounded-pill px-2 py-0.5">{grupoAtivo.itens.length} itens</span>
+              <span className="text-[15px] font-bold uppercase text-ink">{grupoAtivo.nome}</span>
+              <span className="text-[12px] font-bold text-ink-3 bg-[#F0F1F4] rounded-pill px-2 py-0.5">{grupoAtivo.itens.length} itens</span>
             </div>
           ) : null}
         </DragOverlay>
@@ -928,17 +962,19 @@ interface GrupoProps {
   onSelecionarGrupo: (marcar: boolean) => void;
   onMoverItem: (itemId: string, direcao: -1 | 1) => void;
   onMoverGrupo: (direcao: -1 | 1) => void;
-  onFornecedorCadastrado?: (f: Fornecedor) => void;
+  onValidarFornecedor: (cnpj: string) => Promise<string | null>;
 }
 
 function GrupoCard({
   g, aberto, primeiroGrupo, ultimoGrupo, verFinanceiro, fornecedores, usuarios, sugestoes,
   pendenciasPorLinha, selecionados,
   onToggle, onRenomear, onAddItem, onUpdLinha, onOcultoItem, onOcultoGrupo, onExcluirItem, onExcluirGrupo, acoesVinculo,
-  onSelecionarItem, onSelecionarGrupo, onMoverItem, onMoverGrupo, onFornecedorCadastrado,
+  onSelecionarItem, onSelecionarGrupo, onMoverItem, onMoverGrupo, onValidarFornecedor,
 }: GrupoProps) {
   const sortable = useSortable({ id: GID(g.id) });
   const droppable = useDroppable({ id: CID(g.id) });
+  // PELO TAB (27/11/2026): chegar à seta do grupo abre o grupo; sair dele o recolhe de novo.
+  const { aoFocarCabecalho, aoSairDoBloco } = useAbreNoTab(aberto, onToggle);
   const setRefs = (node: HTMLElement | null) => {
     sortable.setNodeRef(node);
     droppable.setNodeRef(node);
@@ -962,6 +998,7 @@ function GrupoCard({
       ref={setRefs}
       style={style}
       id={idGrupoEc(g.id)}
+      onBlur={aoSairDoBloco}
       className={cx(
         "rounded-card border bg-white",
         sortable.isDragging ? "opacity-40" : "border-border",
@@ -972,7 +1009,7 @@ function GrupoCard({
         {/* Marca de uma vez todos os itens visíveis do grupo. */}
         <input
           type="checkbox"
-          className="h-4 w-4 shrink-0 accent-primary cursor-pointer"
+          className="h-4 w-4 shrink-0 accent-[#F2820D] cursor-pointer"
           checked={todosMarcados}
           ref={(el) => { if (el) el.indeterminate = marcadosNoGrupo > 0 && !todosMarcados; }}
           onChange={(e) => onSelecionarGrupo(e.target.checked)}
@@ -997,27 +1034,27 @@ function GrupoCard({
           onSubir={() => onMoverGrupo(-1)}
           onDescer={() => onMoverGrupo(1)}
         />
-        <button onClick={onToggle} className="shrink-0 text-ink-2 hover:text-ink" title={aberto ? "Retrair" : "Expandir"}>
+        <button onClick={onToggle} onFocus={aoFocarCabecalho} className="shrink-0 text-ink-2 hover:text-ink" title={aberto ? "Retrair" : "Expandir"}>
           <IcChevron width={20} height={20} className={cx("transition-transform duration-200", aberto && "rotate-90")} />
         </button>
         <Input
-          className="h-10! px-2.5! text-base! font-bold! uppercase! max-w-sm min-w-0 flex-1 basis-36"
+          className="!h-10 !px-2.5 !text-[15px] !font-bold !uppercase max-w-sm min-w-0 flex-1 basis-[9rem]"
           formato="grupo"
           value={g.nome}
           sugestoes={sugestoes.valores.grupoEc}
           onChange={(e) => onRenomear(e.target.value)}
         />
-        <span className="shrink-0 text-xs font-bold text-ink-3 bg-muted rounded-pill px-2.5 py-1">
+        <span className="shrink-0 text-[12px] font-bold text-ink-3 bg-[#F0F1F4] rounded-pill px-2.5 py-1">
           {visiveis.length} {visiveis.length === 1 ? "item" : "itens"}
         </span>
         {verFinanceiro && subtotal > 0 && (
-          <span className="shrink-0 text-sm font-bold text-ink-2">{brl(subtotal)}</span>
+          <span className="shrink-0 text-[14px] font-display font-bold text-ink-2">{brl(subtotal)}</span>
         )}
         <div className="ml-auto flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => onOcultoGrupo(true)}
-            className="inline-flex items-center rounded-btn p-1.5 text-ink-3 hover:bg-primary-soft hover:text-brand-forte"
+            className="inline-flex items-center rounded-btn p-1.5 text-ink-3 hover:bg-primary-soft hover:text-primary-dark"
             title="Ocultar grupo — some da tela e fica guardado (reexibir em Ocultos)"
             aria-label="Ocultar grupo"
           >
@@ -1064,12 +1101,12 @@ function GrupoCard({
                 onExcluir={() => onExcluirItem(l.id)}
                 onSelecionar={() => onSelecionarItem(l.id)}
                 onMover={(direcao) => onMoverItem(l.id, direcao)}
-                onFornecedorCadastrado={onFornecedorCadastrado}              />
+                onValidarFornecedor={onValidarFornecedor}              />
             ))}
           </SortableContext>
 
           {visiveis.length === 0 && (
-            <div className="text-center text-ink-3 text-sm py-4">Este grupo não tem itens.</div>
+            <div className="text-center text-ink-3 text-[13px] py-4">Este grupo não tem itens.</div>
           )}
 
           <div className="pt-0.5">
@@ -1106,12 +1143,12 @@ interface ItemProps {
   onExcluir: () => void;
   onSelecionar: () => void;
   onMover: (direcao: -1 | 1) => void;
-  onFornecedorCadastrado?: (f: Fornecedor) => void;
+  onValidarFornecedor: (cnpj: string) => Promise<string | null>;
 }
 
 function ItemRow({
   l, verFinanceiro, fornecedores, usuarios, sugestoes, pendencias, vinculados, acoesVinculo, selecionado, primeiro, ultimo, motivoBloqueio,
-  onUpd, onOcultar, onExcluir, onSelecionar, onMover, onFornecedorCadastrado,
+  onUpd, onOcultar, onExcluir, onSelecionar, onMover, onValidarFornecedor,
 }: ItemProps) {
   const sortable = useSortable({ id: l.id });
   const style = { transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition };
@@ -1151,7 +1188,7 @@ function ItemRow({
         <div className="flex flex-col items-center gap-1 shrink-0 pt-1.5">
           <input
             type="checkbox"
-            className="h-4 w-4 accent-primary cursor-pointer"
+            className="h-4 w-4 accent-[#F2820D] cursor-pointer"
             checked={selecionado}
             onChange={onSelecionar}
             aria-label={`Selecionar item ${l.item || "sem título"}`}
@@ -1182,7 +1219,7 @@ function ItemRow({
         <div className="min-w-0">
           <Campo label="Item">
             <Input
-              className="h-10! px-2.5! text-sm! font-semibold!"
+              className="!h-10 !px-2.5 !text-[13.5px] !font-semibold"
               placeholder="Nome do item"
               formato="item"
               value={l.item}
@@ -1195,7 +1232,7 @@ function ItemRow({
         <div className="col-start-2 xl:col-start-auto min-w-0 grid gap-2">
           <Campo label="Descrição Financeiro">
             <AutoTextarea
-              className="text-sm! whitespace-pre-wrap"
+              className="!text-[13px] whitespace-pre-wrap"
               placeholder="Descrição do item — use Enter para criar parágrafos"
               value={l.descricao}
               rows={3}
@@ -1217,7 +1254,7 @@ function ItemRow({
                     type="button"
                     onClick={() => setResumoAberto(true)}
                     title="Resumo da Proposta com IA"
-                    className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-2xs font-bold text-brand-forte bg-primary-soft hover:bg-active-border"
+                    className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11.5px] font-extrabold text-primary-dark bg-primary-soft hover:bg-active-border"
                   >
                     <IcSpark width={13} height={13} /> Resumo da Proposta
                   </button>
@@ -1230,10 +1267,10 @@ function ItemRow({
         {verFinanceiro && (
           <div className="col-start-2 xl:col-start-auto grid grid-cols-2 gap-2 min-w-0">
             <Campo label="Pólobh" className="w-full xl:w-32">
-              <CurrencyInput className="h-10! px-2.5! text-sm!" value={l.valorPolobh} onValue={(v) => onUpd({ valorPolobh: v })} />
+              <CurrencyInput className="!h-10 !px-2.5 !text-[13.5px]" value={l.valorPolobh} onValue={(v) => onUpd({ valorPolobh: v })} />
             </Campo>
             <Campo label="Cliente" className="w-full xl:w-32">
-              <CurrencyInput className="h-10! px-2.5! text-sm!" value={l.valorCliente} onValue={(v) => onUpd({ valorCliente: v })} />
+              <CurrencyInput className="!h-10 !px-2.5 !text-[13.5px]" value={l.valorCliente} onValue={(v) => onUpd({ valorCliente: v })} />
             </Campo>
           </div>
         )}
@@ -1252,14 +1289,14 @@ function ItemRow({
       {/* Os campos quebram de linha sozinhos quando falta largura, em vez de serem
           cortados: status com largura própria e curta, o fornecedor (o campo
           largo) cresce com o que sobrar. */}
-      <div className="flex flex-wrap items-end gap-x-2 gap-y-2 px-2.5 pb-2.5 pt-1 border-t border-border-soft bg-muted/40 rounded-b-card min-w-0">
-        <Campo label="Aprovação" className="w-28 shrink-0">
+      <div className="flex flex-wrap items-end gap-x-2 gap-y-2 px-2.5 pb-2.5 pt-1 border-t border-border-soft bg-[#FCFCFD] rounded-b-card min-w-0">
+        <Campo label="Aprovação" className="w-[7rem] shrink-0">
           {/* Aprovar o item JÁ pede a OS: a mesma regra do botão "Aprovar
               selecionados" (ver `aprovarLinha`), para o campo OS não ficar em
               "Pendente" num item que o cliente já liberou. Voltar para Pendente
               desfaz só a OS que a aprovação criou. */}
           <Select
-            className={cx("h-9! px-2! text-xs!", classeCampoStatus(l.statusAprovacao))}
+            className={cx("!h-9 !px-2 !text-[12.5px]", classeCampoStatus(l.statusAprovacao))}
             value={l.statusAprovacao}
             onChange={(e) => {
               const escolhido = e.target.value as StatusAprovacao;
@@ -1277,43 +1314,49 @@ function ItemRow({
             mais se mexem.
             Os dois levam id próprio: "OS a emitir" é uma pendência, e o
             navegador/sininho pisca exatamente este pedaço da linha. */}
-        <Campo label="OS" className="w-38 shrink-0" id={idCampoPendencia(l.id, "os")}>
-          <Select className={cx("h-9! px-2! text-xs!", classeCampoStatus(l.statusOs))} value={l.statusOs} onChange={(e) => onUpd({ statusOs: e.target.value as StatusOs })}>
+        <Campo label="OS" className="w-[9.5rem] shrink-0" id={idCampoPendencia(l.id, "os")}>
+          <Select className={cx("!h-9 !px-2 !text-[12.5px]", classeCampoStatus(l.statusOs))} value={l.statusOs} onChange={(e) => onUpd({ statusOs: e.target.value as StatusOs })}>
             {OPCOES_STATUS_OS.map((o) => <option key={o}>{o}</option>)}
           </Select>
         </Campo>
         {/* Contrato usa exatamente a mesma lista da OS (inclui "Emitir Nova Versão"). */}
-        <Campo label="Contrato" className="w-38 shrink-0" id={idCampoPendencia(l.id, "contrato")}>
-          <Select className={cx("h-9! px-2! text-xs!", classeCampoStatus(l.contratoStatus))} value={l.contratoStatus} onChange={(e) => onUpd({ contratoStatus: e.target.value as StatusOs })}>
+        <Campo label="Contrato" className="w-[9.5rem] shrink-0" id={idCampoPendencia(l.id, "contrato")}>
+          <Select className={cx("!h-9 !px-2 !text-[12.5px]", classeCampoStatus(l.contratoStatus))} value={l.contratoStatus} onChange={(e) => onUpd({ contratoStatus: e.target.value as StatusOs })}>
             {OPCOES_STATUS_OS.map((o) => <option key={o}>{o}</option>)}
           </Select>
         </Campo>
         <Campo label={vinculados.length ? "Fornecedor 1 (CNPJ / Razão social)" : "Fornecedor (CNPJ / Razão social)"} className="basis-full min-w-0 sm:basis-auto sm:flex-[2_1_22rem] sm:min-w-[20rem]" obrigatorio>
-          {/* Caixa combinada do cadastro (24/11/2026): o fornecedor é escolhido
-              ou cadastrado pelo "+" — não há mais razão social digitada solta. */}
-          <SeletorFornecedor
+          <FornecedorField
             razao={l.fornecedorRazao}
             cnpj={l.fornecedorCnpj}
             fornecedores={fornecedores}
-            onEscolher={(f) => onUpd(linhaComFornecedor(f))}
-            onCadastrado={onFornecedorCadastrado}
-            onLimpar={() => onUpd({ fornecedorCnpj: "", fornecedorRazao: "" })}
-            aria-label={vinculados.length ? "Fornecedor 1" : "Fornecedor"}
+            onChange={onUpd}
+            onValidar={onValidarFornecedor}
           />
         </Campo>
-        {/* DOCUMENTO PG, CÓDIGO DE SERVIÇO e PEDIDO DE COMPRA são LEITURA aqui
+        {/* DOCUMENTO PG e CÓDIGO DE SERVIÇO são LEITURA aqui
             (15/09/2026). Eles são decididos na OS, por quem emite o faturamento,
             e voltam preenchidos para o item da EC válida. Editáveis dos dois
             lados, a EC e a OS discordavam sobre o mesmo dado — e, pior, a EC
             esperava por eles para deixar a OS nascer. */}
-        <Campo label="Documento PG" className="flex-[1_1_8rem] min-w-28">
+        <Campo label="Documento PG" className="flex-[1_1_8rem] min-w-[7rem]">
           <DaOs valor={l.faturaNf} />
         </Campo>
-        <Campo label="Código de Serviço" className="flex-[1_1_8rem] min-w-28">
+        <Campo label="Código de Serviço" className="flex-[1_1_8rem] min-w-[7rem]">
           <DaOs valor={l.codigoServico} />
         </Campo>
-        <Campo label="Pedido de Compra" className="flex-[1_1_8rem] min-w-28">
-          <DaOs valor={l.pedidoCompra} />
+        {/* O PEDIDO DE COMPRA é da EC (27/11/2026): preenche-se aqui — o número ou
+            "Não se Aplica" — e a OS só o mostra. Ele era digitado na OS e
+            devolvido para cá, e a OS deixava editar até o que a EC já tinha
+            marcado como não se aplica. */}
+        <Campo label="Pedido de Compra" className="flex-[1_1_8rem] min-w-[7rem]">
+          <Input
+            className="!h-9 !px-2 !text-[12.5px]"
+            value={l.pedidoCompra}
+            sugestoes={["Não se Aplica"]}
+            onChange={(e) => onUpd({ pedidoCompra: e.target.value })}
+            placeholder="Nº ou Não se Aplica"
+          />
         </Campo>
       </div>
 
@@ -1323,7 +1366,7 @@ function ItemRow({
         verFinanceiro={verFinanceiro}
         fornecedores={fornecedores}
         acoes={acoesVinculo}
-        onFornecedorCadastrado={onFornecedorCadastrado}
+        onValidarFornecedor={onValidarFornecedor}
       />
 
       {verFinanceiro && <OpcoesDeValor l={l} onUpd={onUpd} />}
@@ -1350,7 +1393,7 @@ function ItemRow({
 function DaOs({ valor }: { valor: string }) {
   return (
     <div
-      className="h-9 px-2 flex items-center rounded-btn bg-muted border border-border-soft text-xs text-ink-2 truncate"
+      className="h-9 px-2 flex items-center rounded-btn bg-[#F1F2F5] border border-border-soft text-[12.5px] text-ink-2 truncate"
       title={valor ? `${valor} — preenchido na OS` : "Será preenchido na OS deste fornecedor"}
     >
       {valor || <span className="text-ink-3">— vem da OS</span>}
@@ -1403,7 +1446,7 @@ function OpcoesDeValor({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinh
   ).length;
 
   return (
-    <div className="px-2.5 pb-2 pt-1.5 border-t border-border-soft bg-muted/40">
+    <div className="px-2.5 pb-2 pt-1.5 border-t border-border-soft bg-[#FCFCFD]">
       <button
         type="button"
         onClick={() => setAberta((v) => !v)}
@@ -1415,10 +1458,10 @@ function OpcoesDeValor({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinh
           height={12}
           className={cx("shrink-0 text-ink-3 transition-transform", aberta ? "rotate-90" : "")}
         />
-        <span className="text-xs font-semibold text-muted-foreground group-hover/alt:text-ink-2">
+        <span className="text-[10.5px] font-extrabold uppercase tracking-[0.05em] text-ink-3 group-hover/alt:text-ink-2">
           Alternativas de Custos
         </span>
-        <span className="text-2xs text-ink-3 truncate">
+        <span className="text-[11px] text-ink-3 truncate">
           {aberta
             ? "Informe as negociações possíveis a serem definidas no ato da emissão das OS's"
             : `${respondidas} de 3 formas informadas · a escolha é feita na OS`}
@@ -1427,13 +1470,13 @@ function OpcoesDeValor({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinh
 
       {aberta && (
         <div className="mt-1.5 overflow-x-auto">
-          <table className="w-full text-xs border-separate border-spacing-0">
+          <table className="w-full text-[12px] border-separate border-spacing-0">
             <thead>
               <tr className="text-left">
                 {["Modalidade", "Valor", "BV", "Observações sob o BV"].map((c) => (
                   <th
                     key={c}
-                    className="px-2 py-1 text-xs font-semibold text-muted-foreground border-b border-border-soft"
+                    className="px-2 py-1 text-[9.5px] font-extrabold uppercase tracking-[0.05em] text-ink-3 border-b border-border-soft"
                   >
                     {c}
                   </th>
@@ -1446,7 +1489,7 @@ function OpcoesDeValor({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinh
                 return (
                   <tr key={opcao} className="align-top">
                     <td className="px-2 py-1 border-b border-border-soft">
-                      <span className="block text-2xs font-bold text-ink-2 leading-tight">{rotulo}</span>
+                      <span className="block text-[11.5px] font-bold text-ink-2 leading-tight">{rotulo}</span>
                       {/* "Valor Sem BV e Sem NF" só aceita valor (tabela da
                           Pólobh de 29/09/2026): o "Não se aplica" não é oferecido.
                           Se um item antigo já o tem marcado, o botão aparece só
@@ -1455,23 +1498,23 @@ function OpcoesDeValor({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinh
                         <button
                           type="button"
                           onClick={() => alternarNaoSeAplica(opcao)}
-                          className="text-2xs font-bold text-ink-3 hover:text-brand-forte input-focus rounded-sm"
+                          className="text-[10px] font-bold text-ink-3 hover:text-primary-dark input-focus rounded"
                           title={naoSeAplica ? "Voltar a informar um valor" : "Este item não é cobrado desta forma"}
                         >
                           {naoSeAplica ? "Informar valor" : "Não se aplica"}
                         </button>
                       )}
                     </td>
-                    <td className="px-2 py-1 border-b border-border-soft w-36">
+                    <td className="px-2 py-1 border-b border-border-soft w-[9rem]">
                       {/* Ou o valor, ou "Não se aplica" — as duas respostas
                           possíveis, ambas diferentes de deixar em branco. */}
                       {naoSeAplica ? (
-                        <div className="h-8 flex items-center rounded-btn border border-border-soft bg-muted px-2 text-2xs font-bold text-ink-3">
+                        <div className="h-8 flex items-center rounded-btn border border-border-soft bg-[#F1F2F5] px-2 text-[11.5px] font-bold text-ink-3">
                           Não se aplica
                         </div>
                       ) : (
                         <CurrencyInput
-                          className="h-8! px-2! text-xs!"
+                          className="!h-8 !px-2 !text-[12.5px]"
                           value={l[campo]}
                           onValue={(v) => onUpd({ [campo]: v } as Partial<EcLinha>)}
                           title={l.valorPolobh > 0 ? `Até ${brl(l.valorPolobh)} (valor definido do item)` : undefined}
@@ -1479,15 +1522,15 @@ function OpcoesDeValor({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinh
                         />
                       )}
                     </td>
-                    <td className="px-2 py-1 border-b border-border-soft w-44">
+                    <td className="px-2 py-1 border-b border-border-soft w-[11rem]">
                       {opcao === "comBvNf" ? (
                         naoSeAplica ? (
-                          <span className="text-2xs text-ink-3">—</span>
+                          <span className="text-[11px] text-ink-3">—</span>
                         ) : (
                           <CamposBv l={l} onUpd={onUpd} />
                         )
                       ) : (
-                        <span className="text-2xs text-ink-3">Não se aplica</span>
+                        <span className="text-[11px] text-ink-3">Não se aplica</span>
                       )}
                     </td>
                     <td className="px-2 py-1 border-b border-border-soft">
@@ -1529,7 +1572,7 @@ function ObservacaoDaForma({
     return (
       <>
         <AutoTextarea
-          className={cx("text-xs!", faltando && "border-danger! bg-danger-soft!")}
+          className={cx("!text-[12px]", faltando && "!border-danger !bg-danger-soft")}
           rows={1}
           value={bv.justificativa ?? ""}
           onChange={(e) => onUpd({ bv: { ...bv, justificativa: e.target.value } })}
@@ -1537,7 +1580,7 @@ function ObservacaoDaForma({
           aria-label={`Justificativa do BV do item ${l.item || "sem título"}`}
         />
         {faltando && (
-          <p className="mt-0.5 text-2xs font-bold text-danger">
+          <p className="mt-0.5 text-[10px] font-bold text-danger">
             Obrigatória: {opcaoNaoSeAplica(l, "comBvNf")
               ? "este item não é cobrado com BV"
               : `o BV está ${bvDaLinha(l).valor > 0 ? `abaixo de ${BV_PADRAO_PERCENTUAL}%` : "zerado"}`}.
@@ -1549,7 +1592,7 @@ function ObservacaoDaForma({
   const chave = opcao === "semBvComNf" ? "observacaoSemBvComNf" : "observacaoSemBvSemNf";
   return (
     <AutoTextarea
-      className="text-xs!"
+      className="!text-[12px]"
       rows={1}
       value={bv[chave] ?? ""}
       onChange={(e) => onUpd({ bv: { ...bv, [chave]: e.target.value } })}
@@ -1584,8 +1627,8 @@ function CamposBv({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinha>) =
               type="button"
               onClick={() => mudar({ modo })}
               className={cx(
-                "px-1.5 py-0.5 text-2xs font-bold transition-colors",
-                bv.modo === modo ? "bg-brand text-primary-foreground" : "bg-surface text-ink-3 hover:text-ink"
+                "px-1.5 py-0.5 text-[10px] font-bold transition-colors",
+                bv.modo === modo ? "bg-primary text-white" : "bg-surface text-ink-3 hover:text-ink"
               )}
             >
               {modo === "percentual" ? "%" : "R$"}
@@ -1595,14 +1638,14 @@ function CamposBv({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinha>) =
       </div>
       {bv.modo === "percentual" ? (
         <NumberInput
-          className="h-8! px-2! text-xs!"
+          className="!h-8 !px-2 !text-[12.5px]"
           value={bv.valor}
           onValue={(v: number) => mudar({ valor: limitarBvPercentual(v) })}
           aria-label={`Percentual do BV do item ${l.item || "sem título"}`}
         />
       ) : (
         <CurrencyInput
-          className="h-8! px-2! text-xs!"
+          className="!h-8 !px-2 !text-[12.5px]"
           value={bv.valor}
           onValue={(v: number) => mudar({ valor: v })}
           aria-label={`Valor fixo do BV do item ${l.item || "sem título"}`}
@@ -1610,7 +1653,7 @@ function CamposBv({ l, onUpd }: { l: EcLinha; onUpd: (patch: Partial<EcLinha>) =
       )}
       {/* O outro lado da conta, sempre à vista: quem digita % quer conferir o
           reais, e quem digita reais quer conferir o percentual. */}
-      <p className={cx("text-2xs font-semibold", abaixoDoPadrao ? "text-warning" : "text-ink-3")}>
+      <p className={cx("text-[10.5px] font-semibold", abaixoDoPadrao ? "text-warning" : "text-ink-3")}>
         {bv.modo === "percentual" ? brl(calculado.valor) : `${calculado.percentual.toLocaleString("pt-BR")}%`}
         {abaixoDoPadrao && ` · abaixo de ${BV_PADRAO_PERCENTUAL}%`}
       </p>
@@ -1636,9 +1679,9 @@ export function SeletorEmMassa({
 }) {
   return (
     <label className="flex items-center gap-1.5">
-      <span className="text-2xs font-bold text-ink-2">{rotulo}</span>
+      <span className="text-[11.5px] font-bold text-ink-2">{rotulo}</span>
       <Select
-        className="h-8! px-2! text-xs! w-auto!"
+        className="!h-8 !px-2 !text-[12px] !w-auto"
         value=""
         onChange={(e) => {
           if (!e.target.value) return;
@@ -1660,7 +1703,7 @@ export function SeletorEmMassa({
 function Campo({ label, className, children, obrigatorio, id }: { label: string; className?: string; children: React.ReactNode; obrigatorio?: boolean; id?: string }) {
   return (
     <label id={id} className={cx("block", className)}>
-      <span className="block text-xs font-semibold text-muted-foreground mb-1 truncate">
+      <span className="block text-[10.5px] font-extrabold uppercase tracking-[0.05em] text-ink-3 mb-1 truncate">
         {label}
         {obrigatorio && <span className="text-danger" title="Obrigatório para emitir a OS"> *</span>}
       </span>
@@ -1692,56 +1735,54 @@ function FornecedoresDoItem({
   verFinanceiro,
   fornecedores,
   acoes,
-  onFornecedorCadastrado,
+  onValidarFornecedor,
 }: {
   principal: EcLinha;
   vinculados: EcLinha[];
   verFinanceiro: boolean;
   fornecedores: Fornecedor[];
   acoes: AcoesVinculo;
-  onFornecedorCadastrado?: (f: Fornecedor) => void;
+  onValidarFornecedor: (cnpj: string) => Promise<string | null>;
 }) {
   const total = valorTotalDoItem(principal, vinculados);
-  const rotulo = "block text-xs font-semibold text-muted-foreground mb-1";
+  const rotulo = "block text-[10.5px] font-extrabold uppercase tracking-[0.05em] text-ink-3 mb-1";
   return (
     <div className="px-2.5 pb-2.5 -mt-0.5">
       {vinculados.length > 0 && (
-        <div className="rounded-btn border border-border-soft bg-muted/40 p-2.5 space-y-2.5">
+        <div className="rounded-btn border border-border-soft bg-[#FAFAFB] p-2.5 space-y-2.5">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-            <span className="text-xs font-semibold text-muted-foreground">
+            <span className="text-[11px] font-extrabold uppercase tracking-[0.05em] text-ink-2">
               Outros fornecedores deste item ({vinculados.length})
             </span>
             {verFinanceiro && (
-              <span className="text-2xs font-semibold text-ink-3">
+              <span className="text-[11.5px] font-semibold text-ink-3">
                 Valor do item {brl(total)} · fornecedor 1 fica com <b className="text-ink-2">{brl(principal.valorPolobh)}</b>
               </span>
             )}
           </div>
           {vinculados.map((v, i) => (
             <div key={v.id} id={idAncoraPendencia(v.id)} className="flex flex-wrap items-end gap-2 rounded-btn">
-              <span className="w-5 pb-2.5 text-xs font-bold text-ink-3">{i + 2}.</span>
+              <span className="w-5 pb-2.5 text-[12px] font-bold text-ink-3">{i + 2}.</span>
               <label className="block flex-[2_1_20rem] min-w-[16rem]">
                 <span className={rotulo}>Fornecedor {i + 2} (CPF/CNPJ / Razão social)<MarcaObrigatorio title="Obrigatório para emitir a OS" /></span>
-                <SeletorFornecedor
+                <FornecedorField
                   razao={v.fornecedorRazao}
                   cnpj={v.fornecedorCnpj}
                   fornecedores={fornecedores}
-                  onEscolher={(f) => acoes.alterar(v.id, linhaComFornecedor(f))}
-                  onCadastrado={onFornecedorCadastrado}
-                  onLimpar={() => acoes.alterar(v.id, { fornecedorCnpj: "", fornecedorRazao: "" })}
-                  aria-label={`Fornecedor ${i + 2}`}
+                  onChange={(patch) => acoes.alterar(v.id, patch)}
+                  onValidar={onValidarFornecedor}
                 />
               </label>
               {verFinanceiro && (
                 <>
                   <label className="block w-36">
                     <span className={rotulo}>Valor</span>
-                    <CurrencyInput className="h-9! text-sm!" value={v.valorPolobh} onValue={(x) => acoes.valor(principal.id, v.id, x)} />
+                    <CurrencyInput className="!h-9 !text-[13px]" value={v.valorPolobh} onValue={(x) => acoes.valor(principal.id, v.id, x)} />
                   </label>
                   <label className="block w-44">
                     <span className={rotulo}>Forma de pagamento</span>
                     <Select
-                      className="h-9! px-2! text-xs!"
+                      className="!h-9 !px-2 !text-[12.5px]"
                       value={formaDoVinculado(v)}
                       onChange={(e) => acoes.valor(principal.id, v.id, v.valorPolobh, e.target.value as FormaVinculo)}
                     >
@@ -1752,10 +1793,10 @@ function FornecedoresDoItem({
                   </label>
                 </>
               )}
-              <label className="block w-38">
+              <label className="block w-[9.5rem]">
                 <span className={rotulo}>OS</span>
                 <Select
-                  className={cx("h-9! px-2! text-xs!", classeCampoStatus(v.statusOs))}
+                  className={cx("!h-9 !px-2 !text-[12.5px]", classeCampoStatus(v.statusOs))}
                   value={v.statusOs}
                   onChange={(e) => acoes.alterar(v.id, { statusOs: e.target.value as StatusOs })}
                 >
@@ -1778,7 +1819,7 @@ function FornecedoresDoItem({
       <button
         type="button"
         onClick={() => acoes.vincular(principal.id)}
-        className="mt-1.5 inline-flex items-center gap-1.5 rounded-btn px-2 py-1 text-xs font-bold text-brand-forte hover:bg-primary-soft"
+        className="mt-1.5 inline-flex items-center gap-1.5 rounded-btn px-2 py-1 text-[12.5px] font-bold text-primary-dark hover:bg-primary-soft"
         title="Este item é pago a mais de um fornecedor: cada um vira a sua OS"
       >
         <IcPlus width={14} height={14} /> Vincular {vinculados.length ? "mais um" : "outro"} fornecedor a este item

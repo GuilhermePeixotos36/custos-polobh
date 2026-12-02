@@ -105,6 +105,10 @@ export interface Representante {
 
 export interface Cliente {
   id: string;
+  /** `false` = inativo (27/11/2026): fica no cadastro e some das sugestões de preenchimento. */
+  ativo?: boolean;
+  /** O ID do cadastro (27/11/2026): sequencial, dado pelo banco e mostrado com quatro casas. Só leitura. */
+  codigo?: number;
   /** Apelido único do cliente, reutilizado como prefixo dos novos projetos. */
   apelido: string;
   nome: string;
@@ -128,6 +132,13 @@ export interface DadosBancarios {
 
 export interface Fornecedor {
   id: string;
+  /** `false` = inativo (27/11/2026): fica no cadastro e some das sugestões de preenchimento. */
+  ativo?: boolean;
+  /**
+   * O ID do cadastro (27/11/2026): numero sequencial que o banco da ao gravar e
+   * que a tela mostra com quatro casas ("0042"). So leitura: nunca e enviado.
+   */
+  codigo?: number;
   razaoSocial: string;
   /**
    * Nome curto pelo qual a casa chama o fornecedor — é ele que entra no título
@@ -533,6 +544,8 @@ export const ABAS_COM_CONVERSA = [
 
 export interface Projeto {
   id: string;
+  /** ID de exibição (27/11/2026): número sequencial dado pelo banco. Só leitura. */
+  codigo?: number;
   nome: string;
   cliente: Cliente;
   info: ProjetoInfo; // título, modalidade, datas, local, participantes, produtora, roteiro
@@ -567,11 +580,7 @@ export interface TaxaConfig {
 
 export interface Ec {
   id: string;
-  /**
-   * ID simples da EC (#12) — sequencial, dado pelo banco na criação e nunca
-   * editado (migração `20261124170000_codigo_simples_ec_os`). Opcional porque o
-   * app roda antes da migração: sem a coluna, as listas mostram "—".
-   */
+  /** ID de exibição (27/11/2026): número sequencial dado pelo banco. Só leitura. */
   codigo?: number;
   numero: string; // "EC – Cliente – Projeto – V01"
   slugPublico: string; // token não-adivinhável p/ o link público do cronograma
@@ -615,6 +624,15 @@ export interface Ec {
    * migração para guardar o que já cabe onde as outras configurações estão.
    */
   custosInternos?: CustoInterno[];
+  /**
+   * VERSÃO DE FECHAMENTO (27/11/2026). A EC revisada e dada como final: no
+   * título, a palavra "Fechamento" ocupa o lugar do número da versão — "EC – …
+   * (Fechamento) em 27 11 26". Só existe quando alguém pede ("Gerar
+   * Fechamento"); o número continua guardado em `versao`, e uma versão nova
+   * gerada depois volta a ser numerada. Viaja no jsonb `producao`, como os
+   * custos internos: é marca de gestão, não coluna.
+   */
+  fechamento?: boolean;
   /** Rótulo editável de Encargos no resumo/planilha (vazio = usa o padrão). */
   encargosRotulo?: string;
   responsavel: string; // produtora responsável / visto Pólobh
@@ -710,6 +728,11 @@ export interface GrupoExtraOs {
 }
 
 export interface Logistica {
+  /**
+   * O BLOCO INTEIRO não se aplica a esta OS (27/11/2026): some do documento de
+   * uma vez, sem precisar marcar item por item. Os valores digitados ficam.
+   */
+  naoSeAplica?: boolean;
   transporteMaterial: string;
   transporteEquipe: string;
   hospedagem: string;
@@ -747,6 +770,11 @@ export type CampoInfraestrutura =
   | "artLaudos";
 
 export interface Infraestrutura {
+  /**
+   * O BLOCO INTEIRO não se aplica a esta OS (27/11/2026): some do documento de
+   * uma vez, sem precisar marcar item por item. Os valores digitados ficam.
+   */
+  naoSeAplica?: boolean;
   energia: string;
   internet: string;
   pontosEletricos: string;
@@ -871,6 +899,15 @@ export interface FinanceiroOs {
    * existe só quando há contrato; esta acompanha a nota, e existe sempre.
    */
   formaPagamento?: string;
+  /**
+   * FORMA DE PAGAMENTO do bloco de faturamento (27/11/2026): por onde o
+   * fornecedor recebe — dados bancários, cartão de crédito ou boleto. Com
+   * "Dados bancários", os dados da conta (`fornecedor.dadosBancarios`) são
+   * preenchidos no mesmo bloco. Obrigatória para emitir a OS.
+   */
+  meioPagamento?: "Dados bancários" | "Cartão de crédito" | "Boleto bancário" | "";
+  /** PRAZO DE PAGAMENTO, em texto livre (27/11/2026). Sem ele, vale o texto antigo de `formaPagamento`. */
+  prazoPagamento?: string;
   bvPercentual: number; // %
   bvValor: number; // auto
   /**
@@ -886,6 +923,7 @@ export interface FinanceiroOs {
    * @deprecated Ignorado desde 24/11/2026: o acerto financeiro não tem mais "Não se aplica" e o
    * cálculo aparece sempre. Fica no tipo só porque OSs antigas o têm gravado.
    */
+  /** @deprecated Sem efeito desde 24/11/2026: o acerto financeiro aparece sempre. Fica só nas OS antigas. */
   acertoNaoSeAplica?: boolean;
   /** % de encargos sobre o acréscimo — o único número digitado do acerto. */
   encargosAcrescimoPercentual?: number;
@@ -965,6 +1003,15 @@ export interface ContratoOs {
   validadoEm?: string;
   validadoPor?: string;
   /**
+   * CONTRATO DISPENSADO PELA OS (27/11/2026) — o "Não se aplica" do bloco Dados
+   * para Contrato. A verdade continua sendo a coluna Contrato dos itens na EC:
+   * ao salvar a OS com isto ligado, os itens dela passam a "Não se Aplica" lá.
+   * A marca fica na OS para o bloco não voltar só porque alguém já tinha
+   * digitado nele (ver `temContrato`); se a EC voltar a pedir contrato, a marca
+   * é desfeita na abertura da OS.
+   */
+  naoSeAplica?: boolean;
+  /**
    * O PDF DO CONTRATO emitido (11/11/2026). Cada contrato tem versões, como a EC
    * e a OS: a primeira emissão é a (01); mudou o conteúdo e emitiu de novo, nasce
    * a (02) — e a anterior continua na pasta do projeto, como estava.
@@ -975,6 +1022,13 @@ export interface ContratoOs {
   impressaoEmitida?: string;
   emitidoEm?: string;
   emitidoPor?: string;
+  /**
+   * O HISTÓRICO DAS EMISSÕES (27/11/2026): uma entrada por versão emitida, com o
+   * nome do arquivo que foi para a pasta do projeto. É o que diz, na tela, qual
+   * contrato vale e quais foram substituídos — os arquivos antigos continuam na
+   * pasta com o nome que tinham.
+   */
+  emissoes?: { versao: number; emitidoEm: string; emitidoPor: string; arquivo: string }[];
   /**
    * Qual dos dois modelos da casa este contrato usa (16/09/2026).
    *
@@ -1032,11 +1086,7 @@ export interface CredenciamentoResposta {
 
 export interface Os {
   id: string;
-  /**
-   * ID simples da OS (#87) — sequencial, dado pelo banco na criação e nunca
-   * editado (migração `20261124170000_codigo_simples_ec_os`). Opcional porque o
-   * app roda antes da migração: sem a coluna, as listas mostram "—".
-   */
+  /** ID de exibição (27/11/2026): número sequencial dado pelo banco. Só leitura. */
   codigo?: number;
   numero: string; // "...– OS-01"
   slugCredenciamento: string; // token do link público de credenciamento
@@ -1321,4 +1371,29 @@ export interface RegistroBackup {
   anexos: number;
   status: "concluido" | "parcial" | "erro";
   erro?: string;
+}
+
+/* ------------------- Cadastros: uso, exclusão e unificação ------------------ */
+
+/**
+ * Onde um registro do cadastro é usado (27/11/2026). `...Ativos` é o que a
+ * unificação atualiza; os totais incluem o histórico (emitido e arquivado).
+ */
+export interface UsoDoCadastro {
+  itensEc?: number;
+  itensEcAtivos?: number;
+  projetos?: number;
+  projetosAtivos?: number;
+  ecs?: number;
+  ecsAtivas?: number;
+  oss?: number;
+  ossAtivas?: number;
+}
+
+/** O que a unificação atualizou antes de apagar o registro. */
+export interface ResultadoExclusaoCadastro {
+  itensEc: number;
+  oss: number;
+  ecs: number;
+  projetos: number;
 }

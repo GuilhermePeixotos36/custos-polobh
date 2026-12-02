@@ -1,6 +1,6 @@
-// LOGS — CSV e texto do detalhe (padrão LSPRO, 24/11/2026; modelo da skill `logs-padrao-lspro`).
+// Padrão de Logs — CSV e texto do detalhe. Copie para `src/lib/logs/csv.ts`.
 //
-// Duas proteções moram aqui, e as duas têm teste (csv.test.ts):
+// Duas proteções moram aqui, e as duas têm teste (testes.md):
 //  1. o CSV neutraliza célula que o Excel leria como fórmula;
 //  2. o detalhe do evento vira TEXTO — a tela o mostra num <pre>, nunca como HTML.
 import {

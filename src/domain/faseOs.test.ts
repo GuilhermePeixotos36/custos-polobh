@@ -79,10 +79,9 @@ describe("destaque dos blocos da vez", () => {
 describe("Direção de Produção valida o contrato da OS cultural (11/11/2026)", async () => {
   const { comValidacaoDeContrato, fasesDoCaminho, RECURSO_DA_FASE } = await import("./faseOs");
 
-  it("só a OS cultural COM contrato passa pela Direção", () => {
-    expect(comValidacaoDeContrato(true, true)).toBe(true);
-    expect(comValidacaoDeContrato(true, false)).toBe(false);
-    expect(comValidacaoDeContrato(false, true)).toBe(false);
+  it("toda OS cultural passa pela Direção, com ou sem contrato; a corporativa não", () => {
+    expect(comValidacaoDeContrato(true)).toBe(true);
+    expect(comValidacaoDeContrato(false)).toBe(false);
   });
 
   it("o caminho com validação ganha a etapa entre Produção e Financeiro", () => {
@@ -109,5 +108,23 @@ describe("Direção de Produção valida o contrato da OS cultural (11/11/2026)"
     expect(vezDoBloco("Direção de Produção", "direcao").vez).toBe(true);
     expect(vezDoBloco("Direção de Produção", "producao").aviso).toBe("Abre na etapa da Direção de Produção");
     expect(vezDoBloco("Produção", "direcao").vez).toBe(false);
+  });
+});
+
+describe("coluna Está com (27/11/2026)", async () => {
+  const { areaComAOs } = await import("./faseOs");
+
+  it("OS ativa: a área da etapa em que ela está parada", () => {
+    expect(areaComAOs({ status: "Ativa", fase: "producao" })).toBe("Produção");
+    expect(areaComAOs({ status: "Ativa", fase: "direcao" })).toBe("Direção de Produção");
+    expect(areaComAOs({ status: "Ativa", fase: "financeiro" })).toBe("Financeiro");
+    expect(areaComAOs({ status: "Ativa", fase: "backoffice" })).toBe("Back-office");
+    // OS antiga, sem fase gravada: está com a produção.
+    expect(areaComAOs({ status: "Ativa", fase: undefined })).toBe("Produção");
+  });
+
+  it("emitida ou arquivada não está com ninguém", () => {
+    expect(areaComAOs({ status: "Emitida", fase: "emitida" })).toBeNull();
+    expect(areaComAOs({ status: "Arquivada", fase: "financeiro" })).toBeNull();
   });
 });

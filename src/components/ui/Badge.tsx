@@ -1,6 +1,10 @@
 import { cx } from "@/lib/format";
 
-export type Tom = "success" | "warning" | "danger" | "info" | "neutral";
+/**
+ * `arquivado` é o cinza de DOCUMENTO ARQUIVADO (27/11/2026): mais cheio que o `neutral`, que some
+ * ao lado de um selo colorido. Arquivado não é "sem status" — é um status, e precisa se ler de longe.
+ */
+export type Tom = "success" | "warning" | "danger" | "info" | "neutral" | "arquivado";
 
 // Os tons do `Selo` do design system (classes `.selo-*` em styles/padrao-lspro.css): fundo claro
 // + texto escuro do mesmo matiz, AA, sem anel. "info" vira o tom da marca (laranja-claro).
@@ -10,6 +14,7 @@ const tons: Record<Tom, string> = {
   danger: "selo-perigo",
   info: "selo-marca",
   neutral: "selo-neutro",
+  arquivado: "selo-cinza",
 };
 
 export function Badge({
@@ -43,8 +48,8 @@ export function Badge({
  * que lê a situação em vez da coluna.
  */
 export const tomStatusEc: Record<string, Tom> = {
-  Ativa: "success",
-  Arquivada: "neutral",
+  Ativa: "info",
+  Arquivada: "arquivado",
   // legado, só por segurança na leitura
   Rascunho: "neutral",
   Aguardando: "warning",
@@ -53,10 +58,15 @@ export const tomStatusEc: Record<string, Tom> = {
   Cancelada: "neutral",
 };
 
+/**
+ * AS TRÊS CORES DO DOCUMENTO (27/11/2026), iguais para EC e OS: Ativa (em trabalho), Emitida
+ * (saiu, concluída), Arquivada (fora de uso, cinza cheio). No design system 2.0 a "Ativa" usa o
+ * selo da marca e a "Emitida" o verde de sucesso.
+ */
 export const tomStatusOs: Record<string, Tom> = {
-  Ativa: "neutral",
-  Emitida: "info",
-  Arquivada: "neutral",
+  Ativa: "info",
+  Emitida: "success",
+  Arquivada: "arquivado",
 };
 
 /**
@@ -92,6 +102,7 @@ const CAMPO_POR_TOM: Record<Tom, string> = {
   danger: "bg-danger-soft! text-danger! font-bold!",
   info: "bg-info-soft! text-info! font-bold!",
   neutral: "",
+  arquivado: "",
 };
 
 export const classeCampoStatus = (valor: string | undefined | null): string => CAMPO_POR_TOM[tomDoStatus(valor)];

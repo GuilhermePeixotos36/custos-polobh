@@ -4,16 +4,13 @@ import { RouterProvider } from "react-router-dom";
 import { router } from "@/router";
 import { useAuth } from "@/store/auth";
 import { useEmpresas } from "@/store/empresas";
-// Figtree servida pelo próprio app (design system LSPRO): nada de Google Fonts em tempo de execução.
-import "@fontsource-variable/figtree";
 import "@/index.css";
 import { tentarRecuperarErroDeChunk } from "@/lib/lazyComRecuperacao";
 import { registrarWorker } from "@/lib/notificacoes";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { instalarCapturaDeErrosJs } from "@/lib/logs/registrarLog";
 
-// LOGS: erro solto (`window.onerror`) e promessa rejeitada sem tratamento vão para a aba Erros da
-// tela Logs. Uma vez, antes do render.
+// Erro solto e promessa rejeitada sem tratamento vão para Logs › Erros (padrão de Logs, ponto 2).
 instalarCapturaDeErrosJs();
 
 window.addEventListener("vite:preloadError", (evento) => {

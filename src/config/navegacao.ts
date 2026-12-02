@@ -42,9 +42,9 @@ export type ItemDeNavegacao = {
 export const ITENS_DE_NAVEGACAO: ItemDeNavegacao[] = [
   { to: "/calendario", rotulo: "Calendário Pólobh", rotuloCurto: "Calendário", icone: CalendarDays, noMenuInferior: true, recurso: "projetos" },
   { to: "/projetos", rotulo: "Projetos", rotuloCurto: "Projetos", icone: FolderKanban, noMenuInferior: true, recurso: "projetos", ativoEm: ["/estimativas", "/ordens"], pendencias: true },
-  // Fornecedores ganha tela própria no menu (Módulo 1, 24/11/2026): cadastro unificado por CNPJ.
-  { to: "/fornecedores", rotulo: "Fornecedores", rotuloCurto: "Fornec.", icone: Truck, noMenuInferior: true, recurso: "fornecedores" },
   { to: "/fluxograma", rotulo: "Fluxograma", rotuloCurto: "Fluxo", icone: Workflow, noMenuInferior: false, recurso: "guia" },
+  // CADASTROS (main, 26/11/2026): fornecedores e clientes em sub-abas, depois do Fluxograma.
+  { to: "/cadastros", rotulo: "Cadastros", rotuloCurto: "Cadastros", icone: Truck, noMenuInferior: true, recurso: "fornecedores", ativoEm: ["/fornecedores"] },
   { to: "/guia", rotulo: "Guia do Aplicativo", rotuloCurto: "Guia", icone: BookOpen, noMenuInferior: false, recurso: "guia" },
   { to: "/suporte", rotulo: "Help Desk", rotuloCurto: "Suporte", icone: LifeBuoy, noMenuInferior: false, recurso: "guia", painel: "suporte" },
   // A Coordenação não administra empresas e usuários, mas edita a lista padrão do check-list — por isso o `ou`.

@@ -1,14 +1,14 @@
-import { rolarPara } from "@/lib/rolagem";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
-import { comDadosAtuaisDoProjeto, osComDadosAtuais, osComFornecedorDoCadastro } from "@/lib/projetoAoVivo";
+import { comDadosAtuaisDoProjeto, osComDadosAtuais } from "@/lib/projetoAoVivo";
 import { LegendaProjeto } from "@/components/layout/LegendaProjeto";
 import { PageShell } from "@/components/layout/AppLayout";
 import { BarraProjeto } from "@/components/layout/BarraSecao";
 import {
   Button,
   Input,
+  TelefoneInput,
   Textarea,
   Select,
   NumberInput,
@@ -26,10 +26,10 @@ import {
   StepperTitle,
   StepperDescription,
   StepperSeparator,
+  GRUDE_CABECALHO,
 } from "@/components/ui";
-import { IcBack, IcCheck, IcCopy, IcDoc, IcEye, IcPencil, IcSearch, IcSend, IcSpark, IcCadeado } from "@/components/icons";
-import { ObservacoesDaTela } from "@/components/ObservacoesDaTela";
-import { focarPendencia } from "@/lib/focoPendencia";
+import { IcBack, IcCheck, IcCopy, IcDoc, IcDownload, IcEye, IcPencil, IcSearch, IcSend, IcSpark, IcCadeado } from "@/components/icons";
+import { CardConversa } from "@/components/CardConversa";
 import { repo } from "@/data";
 import { useAsync } from "@/hooks/useAsync";
 import {
@@ -45,13 +45,10 @@ import {
   rotuloNumeroEc,
 } from "@/domain/calc";
 import { datasDoEvento, ETAPAS_CRONOGRAMA, horariosDoEvento } from "@/domain/projeto";
-import { bancariosAtualizadosPelaOs, bancariosDoHistorico, bancariosVazios, comPerfilPeloDocumento, doCadastro } from "@/domain/fornecedor";
-import { faltandoNoCadastroParaOs, fornecedorDaOsPeloCadastro, situacaoFornecedor } from "@/domain/cadastroFornecedor";
-import { SeletorFornecedor } from "@/components/SeletorFornecedor";
-import { JanelaCadastroFornecedor } from "@/components/fornecedor/JanelaCadastroFornecedor";
-import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
+import { bancariosDoHistorico, bancariosVazios, cadastroAtualizadoPelaOs, comPerfilPeloDocumento, doCadastro, opcoesPerfilTributario, semVazios } from "@/domain/fornecedor";
 import { listarBancos } from "@/lib/bancos";
 import { useEmpresas } from "@/store/empresas";
+import { consultarCnpj } from "@/lib/cnpj";
 import { AVISO_ORIGEM, buscarPorDocumento, documentoCompleto, ieDaBusca, useAoCompletarDocumento } from "@/lib/buscaPorDocumento";
 import { gerarDescritivo } from "@/lib/ai";
 import { flags } from "@/lib/flags";
@@ -63,8 +60,11 @@ import { usePendencias, useMinhasPendencias } from "@/store/pendencias";
 import { useSugestoes } from "@/hooks/useSugestoes";
 import { urlCredenciamento } from "@/lib/links";
 import { calcularAcerto, type CampoAcerto } from "@/domain/acertoFinanceiro";
-import { clausulasPadrao, modeloDoContrato, type ChaveClausula, type ClausulasDaCasa, type ModeloContrato } from "@/domain/contratoModelo";
+import { clausulasPadrao, modeloDaOs, type ChaveClausula, type ClausulasDaCasa, type ModeloContrato } from "@/domain/contratoModelo";
 import { ContratoPreview } from "@/components/ContratoPreview";
+import { entregarOsPdf } from "@/lib/osPdf";
+import { useAbreNoTab } from "@/hooks/useNavegacaoPorTeclado";
+import { DOCUMENTOS_DO_FATURAMENTO, MEIOS_PAGAMENTO, meioDePagamento, prazoDePagamento, type MeioPagamento } from "@/domain/pagamentoOs";
 import { quantidadeDoContrato } from "@/domain/contratoDocumento";
 import { blobDoPdf, clausulasDaCasa, emitirContratoPdf, prepararContratoPdf, type PreparoContrato } from "@/lib/contratoPdf";
 import { dadosDoTomador, opcoesDeTomador, RETENCOES_PADRAO, TOMADOR_OUTRO } from "@/domain/tomadorOs";
@@ -95,11 +95,12 @@ import {
 import {
   CAMPOS_LOGISTICA, CAMPOS_INFRAESTRUTURA, exigeNovaVersaoPorFornecedor, osIncentivada, incentivoDoContrato,
   incentivoDaNota, incentivoDosDadosGerais, incentivoFaltando,
-  itensDoBloco, temContrato,
+  itensDoBloco, temContrato, dispensaDeContratoPendente, comContratoReativadoPelaEc, idsLinhasPedindoContrato,
 } from "@/domain/os";
+import { aplicarMudancaDeStatus } from "@/domain/statusEc";
+import { auditar } from "@/store/logs";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { podeDescartar } from "@/lib/cancelarEdicao";
-import type { ResumoContratacao } from "@/domain/contratacaoOs";
 import type {
   GrupoExtraOs,
   TomadorAvulso,
@@ -110,6 +111,7 @@ import type {
   EcLinha,
   Fornecedor,
   Modalidade,
+  Observacao,
   Os,
   ProjetoInfo,
 } from "@/data/types";
@@ -122,7 +124,8 @@ import { useTravaEdicao } from "@/hooks/useTravaEdicao";
 import { AvisoTravaEdicao } from "@/components/AvisoTravaEdicao";
 
 const MODALIDADES: Modalidade[] = ["Produto", "Serviço", "Locação", "Produto + Serviço", "Locação + Serviço"];
-const DOCS: DocumentoFiscal[] = ["Recibo Simples", "Fatura", "Nota Fiscal", "Fatura e Nota Fiscal"];
+/** Âncora do campo que trava a emissão quando está em branco. */
+const ID_FORMA_PAGAMENTO = "os-forma-pagamento";
 
 const fornecedorVazio = (razao = "", cnpj = ""): Fornecedor => ({
   id: "", razaoSocial: razao, nomeFantasia: "", cnpj, perfilTributario: "", endereco: "",
@@ -142,6 +145,10 @@ const novoId = () =>
   globalThis.crypto?.randomUUID?.() ?? `it-${Math.random().toString(36).slice(2)}`;
 
 /** Primeiro valor de verdade da lista (ignora vazios e os status de controle da EC). */
+/** A ordem de compra como a EC a escreveu nos itens da OS — valores distintos, na ordem dos itens. */
+const ordemDeCompraDaEc = (linhas: Pick<EcLinha, "pedidoCompra">[]): string =>
+  [...new Set(linhas.map((l) => (l.pedidoCompra ?? "").trim()).filter(Boolean))].join(" · ");
+
 const primeiroPreenchido = (vals: (string | undefined | null)[]): string =>
   vals.find((v) => v && v.trim() && !STATUS_CONTROLE_EC.includes(v.trim().toLowerCase()))?.trim() ?? "";
 
@@ -203,7 +210,12 @@ function cronogramaDoProjeto(projeto: ProjetoInfo): Os["cronograma"] {
  */
 function aplicarAutoPreenchimento(osOriginal: Os, ec: Ec): Os {
   // Fornecedor com CPF: perfil "Pessoa Física (Recibo Simples)" quando ainda está vazio.
-  const os = { ...osOriginal, fornecedor: comPerfilPeloDocumento(osOriginal.fornecedor) };
+  const linhasDaOs = ec.linhas.filter((l) => osOriginal.ecLinhaIds.includes(l.id));
+  // Contrato dispensado pela OS e depois pedido de novo na EC: vale a EC.
+  const os = comContratoReativadoPelaEc(
+    { ...osOriginal, fornecedor: comPerfilPeloDocumento(osOriginal.fornecedor) },
+    linhasDaOs
+  );
   const incentivada = osIncentivada(os);
   /** Os dados do projeto incentivado acompanham os Dados Gerais: cultural e ainda não emitida. */
   const incentivoAoVivo = incentivada && !osEmitida(os);
@@ -212,14 +224,16 @@ function aplicarAutoPreenchimento(osOriginal: Os, ec: Ec): Os {
 
   // Documento fiscal: vem do "Documento PG" já marcado nos itens da EC.
   const docEc = primeiroPreenchido(linhas.map((l) => l.faturaNf));
-  const docFiscalEc = (DOCS as string[]).includes(docEc) ? (docEc as DocumentoFiscal) : "";
+  const docFiscalEc = (["Recibo Simples", "Fatura", "Nota Fiscal", "Fatura e Nota Fiscal"] as string[]).includes(docEc) ? (docEc as DocumentoFiscal) : "";
 
   // Código de serviço e ordem de compra: o que já estiver nos itens
   // consolidados. Desde 15/09/2026 os dois são decididos AQUI e devolvidos à
   // EC — este auto-preenchimento é o que faz a OS reaberta (e a EC que já
   // recebeu a devolução) continuarem dizendo a mesma coisa.
   const codigoServico = primeiroPreenchido(linhas.map((l) => l.codigoServico));
-  const ordemCompra = primeiroPreenchido(linhas.map((l) => l.pedidoCompra));
+  // A ORDEM DE COMPRA é da EC (27/11/2026): a OS mostra o que os itens dizem,
+  // inclusive "Não se Aplica", e não a edita.
+  const ordemCompra = ordemDeCompraDaEc(linhas);
   // CNAE: só quando o cadastro do fornecedor tem um único — vários exigem escolha.
   const cnaeUnico = os.fornecedor.cnaes?.length === 1 ? os.fornecedor.cnaes[0] : "";
 
@@ -243,7 +257,7 @@ function aplicarAutoPreenchimento(osOriginal: Os, ec: Ec): Os {
    * também por aqui que uma OS gravada antes da contratação por item ganha os
    * seus (ver `sincronizarContratacao`).
    */
-  const itensContratacao = sincronizarContratacao(os.itens ?? [], linhas);
+  const itensContratacao = sincronizarContratacao(os.itens ?? [], linhas, { emitida: osEmitida(os) });
   const totaisContratacao = resumoContratacao(itensContratacao, linhas).totais;
 
   // OSs antigas nasciam com uma única linha "Evento" gerada automaticamente.
@@ -279,7 +293,8 @@ function aplicarAutoPreenchimento(osOriginal: Os, ec: Ec): Os {
     },
     financeiro: {
       ...os.financeiro,
-      ordemCompra: os.financeiro.ordemCompra || ordemCompra,
+      // A da EC vence; OS antiga, digitada quando o campo era daqui, mantém a sua se a EC estiver em branco.
+      ordemCompra: ordemCompra || os.financeiro.ordemCompra,
       descritivoNf,
       // Tomador: quem contrata o fornecedor é a Pólobh — é ela que emite a OS e
       // recebe a nota. Deixar em branco só obrigava a escolher a única resposta
@@ -426,14 +441,48 @@ export function OsForm() {
   const [previaContrato, setPreviaContrato] = useState<{ url: string; preparo: PreparoContrato } | null>(null);
   const [gerandoContrato, setGerandoContrato] = useState(false);
   const [baseline, setBaseline] = useState("");
+  const [cnpjMsg, setCnpjMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  /**
-   * O cadastro de fornecedores — alimenta a caixa combinada do bloco do
-   * fornecedor e diz se o da OS está cadastrado (24/11/2026).
+  /*
+   * CNAE PELO CNPJ DO FORNECEDOR (27/11/2026). A OS de fornecedor cadastrado
+   * antes de o cadastro guardar as atividades abria sem lista nenhuma — e o
+   * campo caía no texto livre. Agora, sem atividades na OS, elas são buscadas
+   * pelo CNPJ: primeiro no cadastro da casa, depois na Receita. Ficam só na
+   * tela (não sujam a OS); o cadastro, se estava sem elas, é completado.
    */
-  const { data: cadastroForn, reload: recarregarCadastroForn } = useAsync(() => repo.fornecedores.listar(), []);
-  /** O cadastro do fornecedor aberto em popup pelo "Abrir cadastro" do bloco. */
-  const [cadastroAberto, setCadastroAberto] = useState<Fornecedor | null>(null);
+  const [cnaesBuscados, setCnaesBuscados] = useState<{ doc: string; lista: string[] }>({ doc: "", lista: [] });
+  const [buscandoCnaes, setBuscandoCnaes] = useState(false);
+  const docDoFornecedor = onlyDigits(os?.fornecedor.cnpj ?? "");
+  const osTemCnaes = !!os?.fornecedor.cnaes?.length;
+  useEffect(() => {
+    if (!os || osTemCnaes || docDoFornecedor.length !== 14 || cnaesBuscados.doc === docDoFornecedor) return;
+    let vivo = true;
+    setBuscandoCnaes(true);
+    void (async () => {
+      let lista: string[] = [];
+      try {
+        const cadastrado = await repo.fornecedores.porCnpj(docDoFornecedor).catch(() => undefined);
+        lista = cadastrado?.cnaes ?? [];
+        if (!lista.length && flags.consultaCnpj) {
+          lista = (await consultarCnpj(docDoFornecedor)).cnaes ?? [];
+          if (lista.length && cadastrado) await repo.fornecedores.salvar({ ...cadastrado, cnaes: lista }).catch(() => undefined);
+        }
+      } catch {
+        // CNPJ inválido ou Receita fora do ar: o campo fica em texto livre.
+      }
+      if (!vivo) return;
+      setCnaesBuscados({ doc: docDoFornecedor, lista });
+      setBuscandoCnaes(false);
+    })();
+    return () => { vivo = false; };
+    // `os` entra só pela existência: o que dispara é o documento do fornecedor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docDoFornecedor, osTemCnaes, !!os]);
+  /** O "Baixar PDF" da visualização chega aqui como `?baixarPdf=1` — atendido uma vez. */
+  const pedidoDePdfAtendido = useRef(false);
+  const baixarPdfRef = useRef<(() => Promise<void>) | null>(null);
+  /** Busca do fornecedor pelo CPF/CNPJ em andamento — em segundo plano, sem a tela cheia do "Salvando…". */
+  const [consultandoCnpj, setConsultandoCnpj] = useState(false);
   /** "Revisar" em andamento (a IA leva alguns segundos). */
   const [revisando, setRevisando] = useState(false);
   /** Textos já revisados nesta edição (id → texto final): o "Salvar" não pergunta de novo. */
@@ -448,10 +497,14 @@ export function OsForm() {
    */
   const fornecedorGravado = useRef<Fornecedor | undefined>(undefined);
 
+  /** O CPF/CNPJ do fornecedor que já foi buscado — a busca automática roda uma vez por documento. */
+  const cnpjBuscado = useRef("");
+
   const iniciar = (o: Os) => {
     setOs(o);
     setBaseline(JSON.stringify(o));
     fornecedorGravado.current = structuredClone(o.fornecedor);
+    cnpjBuscado.current = (o.fornecedor.cnpj ?? "").replace(/\D/g, "");
   };
 
   // edição de OS existente — a EC vem primeiro para o auto-preenchimento já entrar
@@ -471,8 +524,7 @@ export function OsForm() {
         const cadastro = osEmitida(aoVivo) || !aoVivo.fornecedor.cnpj
           ? undefined
           : await repo.fornecedores.porCnpj(aoVivo.fornecedor.cnpj).catch(() => undefined);
-        // A mesma regra do PDF (ver `osComFornecedorDoCadastro`).
-        const comCadastro = osComFornecedorDoCadastro(aoVivo, cadastro);
+        const comCadastro = cadastro ? { ...aoVivo, fornecedor: { ...aoVivo.fornecedor, ...doCadastro(cadastro) } } : aoVivo;
         setEcCtx(e);
         iniciar(aplicarAutoPreenchimento(comCadastro, e));
       });
@@ -625,15 +677,35 @@ export function OsForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editando, cnpjDaOs, ossDoHistorico]);
 
+  /**
+   * CPF/CNPJ DIGITADO no bloco do fornecedor (18/11/2026, Marisa): completo, a
+   * busca roda sozinha — o cadastro da casa primeiro, a Receita para o que
+   * faltar —, sem precisar clicar em "Consultar CNPJ". Uma vez por documento:
+   * depois disso os campos ficam livres para corrigir.
+   */
+  const digitosFornecedor = cnpjDaOs.replace(/\D/g, "");
+  useEffect(() => {
+    if (!editando || !os || digitosFornecedor === cnpjBuscado.current) return;
+    if (documentoCompleto(digitosFornecedor)) void consultar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editando, digitosFornecedor]);
+
   if (!os || !ecCtx) return <PageShell title="Carregando…">{null}</PageShell>;
+  baixarPdfRef.current = baixarPdf;
+  // Veio do "Baixar PDF" da visualização: faz o mesmo que o botão daqui, uma vez só.
+  if (params.get("baixarPdf") === "1" && !pedidoDePdfAtendido.current) {
+    pedidoDePdfAtendido.current = true;
+    setTimeout(() => {
+      navigate(`/ordens/${os.id}`, { replace: true });
+      void baixarPdfRef.current?.();
+    }, 0);
+  }
 
   // Linhas da EC que esta OS consolida (mesmo fornecedor).
   const linhasConsolidadas = ecCtx.linhas.filter((l) => os.ecLinhaIds.includes(l.id));
   /** Ordem atual do cronograma, pelas chaves que o arraste manipula. */
   const idsCronograma = os.cronograma.map(idDaEtapa);
 
-  /** Resumo dos Custos: o que a contratação decidiu, item a item, com os totais. */
-  const resumo = resumoContratacao(os.itens, linhasConsolidadas);
   /** O que trava a emissão na contratação: forma sem escolher, sem valor, ou misturada. */
   // O cronograma vazio é cobrado na subguia Cronograma do projeto, mas a
   // emissão continua travada por ele: a âncora é a do bloco desta tela.
@@ -643,11 +715,7 @@ export function OsForm() {
   ];
   /** Rola até o campo da pendência e o faz latejar. */
   const irParaPendencia = (p: (typeof pendenciasDaOs)[number]) => {
-    if (!p.ancora) return;
-    // Observação: a conversa mora na gaveta do balão do cabeçalho (24/11/2026) —
-    // o salto a abre e a thread pisca o comentário exato (ver `ObservacoesDaTela`).
-    if (p.observacaoId) focarPendencia({ ancora: p.ancora, observacaoId: p.observacaoId });
-    else destacarElemento(idAncoraPendencia(p.ancora), "pendencia");
+    if (p.ancora) destacarElemento(idAncoraPendencia(p.ancora), "pendencia");
   };
   const problemasContratacao = problemasDaContratacao(os.itens, (id) => {
     const l = linhasConsolidadas.find((x) => x.id === id);
@@ -692,12 +760,37 @@ export function OsForm() {
     });
   /** O documento que a forma de pagamento escolhida exige ("" = ainda sem forma). */
   const docDaForma = documentoFiscalDaContratacao(os.itens ?? []);
+  /** As atividades do CNPJ do fornecedor: as que a OS guarda ou, na falta, as buscadas agora. */
+  const cnaesDoFornecedor = os.fornecedor.cnaes?.length ? os.fornecedor.cnaes : cnaesBuscados.doc === onlyDigits(os.fornecedor.cnpj) ? cnaesBuscados.lista : [];
+  /** Por onde o fornecedor recebe — OS antiga com conta preenchida já é "Dados bancários". */
+  const meioPagamento = meioDePagamento(os);
   /** Esta OS tem contrato? Quem decide é a coluna Contrato dos itens, na EC. */
   const haContrato = temContrato(os, linhasConsolidadas);
+  /** "Não se aplica" ligado no bloco e ainda não salvo: ao salvar, vai para a EC. */
+  const dispensaPendente = dispensaDeContratoPendente(os, linhasConsolidadas);
+  /**
+   * Liga/desliga o "Não se aplica" do contrato. Nada é gravado aqui — a mudança
+   * vai junto do "Salvar", como os outros blocos da OS.
+   *
+   * Contrato já emitido em PDF não se dispensa por aqui: o arquivo está na
+   * pasta do projeto (e pode estar com o fornecedor). Aí a decisão é tomada na
+   * EC, por quem sabe o que fazer com o documento que já saiu.
+   */
+  const alternarDispensaContrato = (ligar: boolean) => {
+    if (ligar && os.contrato.emitidoEm) {
+      toast(
+        `O contrato desta OS já foi emitido (${numeroDaVersao(os.contrato.versaoEmitida ?? 1)}) e está na pasta do projeto. ` +
+          "Para dispensá-lo, mude a coluna Contrato dos itens para “Não se Aplica” na EC.",
+        "warning"
+      );
+      return;
+    }
+    updCt({ naoSeAplica: ligar || undefined });
+  };
   /** OS cultural: o contrato é preenchido pela Produção e validado pela Direção de Produção. */
   const contratoCultural = osIncentivada(os);
   /** Esta OS passa pela Direção de Produção (ou já está com ela). */
-  const validaContrato = comValidacaoDeContrato(contratoCultural, haContrato) || fase === "direcao";
+  const validaContrato = comValidacaoDeContrato(contratoCultural) || fase === "direcao";
   /**
    * Quem mexe nos Dados para Contrato agora. Na cultural: a Produção enquanto
    * monta, a Direção de Produção enquanto valida (e o Back-office, que corrige
@@ -706,11 +799,6 @@ export function OsForm() {
   const mexeContrato = contratoCultural
     ? (editando && ((fase === "producao" && podeEditar) || (fase === "direcao" && podeValidarContrato))) || backofficeCorrige
     : mexeFinanceiro;
-
-  /** O fornecedor da OS diante do cadastro — e o que falta nele para a OS sair inteira. */
-  // Enquanto o cadastro carrega, nada de aviso: "não está no cadastro" piscaria à toa.
-  const situacaoForn = cadastroForn ? situacaoFornecedor(os.fornecedor.cnpj, os.fornecedor.razaoSocial, cadastroForn) : "cadastrado";
-  const faltaNoCadastro = faltandoNoCadastroParaOs(os.fornecedor);
 
   /** Trocar o fornecedor de uma OS já emitida arquiva esta e abre a seguinte. */
   const trocouFornecedor = exigeNovaVersaoPorFornecedor(os, fornecedorGravado.current, os.fornecedor);
@@ -798,7 +886,7 @@ export function OsForm() {
   const linkDadosGerais = ecCtx.projetoId ? `/projetos/${ecCtx.projetoId}?aba=dados` : "";
 
   /** Qual dos dois modelos vale aqui: o escolhido, ou o da modalidade do projeto. */
-  const modeloContrato: ModeloContrato = os.contrato.modelo || modeloDoContrato(os.projeto.modalidade);
+  const modeloContrato: ModeloContrato = modeloDaOs(os);
   const clausulas = clausulasPadrao(modeloContrato, clausulasCasa);
   /** A quantidade do contrato (sem valor gravado, 1). */
   const quantidadeCt = quantidadeDoContrato(os.contrato);
@@ -858,17 +946,36 @@ export function OsForm() {
         return;
       }
       if (!preparo.jaEmitido) {
+        const agora = new Date().toISOString();
         const salvo = await repo.oss.salvar({
           ...os!,
           contrato: {
             ...os!.contrato,
             versaoEmitida: preparo.versao,
             impressaoEmitida: preparo.impressao,
-            emitidoEm: new Date().toISOString(),
+            emitidoEm: agora,
             emitidoPor: nomeUsuario || "",
+            // O histórico: é por ele que a tela diz qual contrato vale e quais foram substituídos.
+            emissoes: [
+              ...(os!.contrato.emissoes ?? []).filter((x) => x.versao !== preparo.versao),
+              { versao: preparo.versao, emitidoEm: agora, emitidoPor: nomeUsuario || "", arquivo: preparo.nome },
+            ],
           },
         });
         iniciar(ecCtx ? aplicarAutoPreenchimento(salvo, ecCtx) : salvo);
+      }
+      // CONTRATO EMITIDO FECHA A COLUNA "CONTRATO" DA EC (27/11/2026), como a
+      // emissão da OS fecha a coluna OS: os itens que pediam contrato vão a "OK".
+      // "Emitir Nova Versão" na EC reabre o pedido. Falhar aqui não desfaz a
+      // emissão, que já aconteceu.
+      try {
+        const atual = ecCtx ? await repo.ecs.obter(ecCtx.id) : undefined;
+        const pedindo = atual ? idsLinhasPedindoContrato(os!, atual.linhas) : [];
+        if (atual && pedindo.length) {
+          setEcCtx(await repo.ecs.salvar({ ...atual, linhas: aplicarMudancaDeStatus(atual.linhas, pedindo, { contrato: "OK" }) }));
+        }
+      } catch (e) {
+        toast(`O contrato foi emitido, mas a coluna Contrato da EC não foi atualizada: ${(e as Error).message}`, "warning");
       }
       toast(
         preparo.jaEmitido
@@ -900,8 +1007,6 @@ export function OsForm() {
     });
   }
 
-  const finDessincronizado = verFinanceiro && os.financeiro.valorTotal !== os.orcamento.valorComBvNf;
-  const ctDessincronizado = verFinanceiro && os.contrato.valorTotal !== os.financeiro.valorTotal;
 
   // BV Pólobh — quem negocia com o fornecedor é a Produção, então o bloco precisa
   // continuar acessível a todos os perfis (o salvamento exige a justificativa).
@@ -915,6 +1020,32 @@ export function OsForm() {
   /** A conta do acerto — tudo calculado, menos o percentual de encargos. */
   const acerto = calcularAcerto(os.financeiro, os.orcamento, bvContratado.valor, valorDaContratacao(os.itens ?? []));
 
+  /*
+   * OS AVISOS DE "VALOR DIFERENTE", revistos em 27/11/2026.
+   *
+   * Eles comparavam com o "Orçamento" do antigo Resumo dos Custos (a coluna
+   * "com BV e NF", mesmo quando o item foi fechado de outra forma) e com o total
+   * do faturamento — e acusavam diferença justamente no caso que os Acertos
+   * Financeiros já explicam: a nota maior que o serviço (o acréscimo).
+   *
+   * Agora a referência é o VALOR CONTRATADO (a forma adotada em cada item), e
+   * diferença explicada pelo acerto não é aviso:
+   *   · faturamento ACIMA do contratado é acréscimo — aparece nos Acertos;
+   *   · só o faturamento ABAIXO do contratado é avisado (nota menor que o serviço);
+   *   · o contrato confere quando bate com o faturamento OU com o valor da NF
+   *     dos Acertos (que pode ter sido ajustado lá).
+   */
+  const centavos = (n: number) => Math.round((n || 0) * 100);
+  const valorContratadoRef = valorDaContratacao(os.itens ?? []) || os.orcamento.valorComBvNf || 0;
+  const acrescimoNoFaturamento = verFinanceiro && valorContratadoRef > 0 && centavos(os.financeiro.valorTotal) > centavos(valorContratadoRef);
+  const finDessincronizado = verFinanceiro && valorContratadoRef > 0 && centavos(os.financeiro.valorTotal) < centavos(valorContratadoRef);
+  const ctDessincronizado =
+    verFinanceiro &&
+    centavos(os.contrato.valorTotal) !== centavos(os.financeiro.valorTotal) &&
+    centavos(os.contrato.valorTotal) !== centavos(acerto.valorNf);
+
+  const updF = (patch: Partial<Fornecedor>) =>
+    setOs((o) => (o ? { ...o, fornecedor: comPerfilPeloDocumento({ ...o.fornecedor, ...patch }) } : o));
   const updB = (patch: Partial<Fornecedor["dadosBancarios"]>) =>
     setOs((o) => (o ? { ...o, fornecedor: { ...o.fornecedor, dadosBancarios: { ...o.fornecedor.dadosBancarios, ...patch } } } : o));
   const updFin = (patch: Partial<Os["financeiro"]>) => setOs((o) => (o ? { ...o, financeiro: { ...o.financeiro, ...patch } } : o));
@@ -924,54 +1055,90 @@ export function OsForm() {
   const updCt = (patch: Partial<Os["contrato"]>) => setOs((o) => (o ? { ...o, contrato: { ...o.contrato, ...patch } } : o));
 
   /**
-   * TROCA DE FORNECEDOR pela caixa combinada (24/11/2026): o fornecedor da OS
-   * passa a ser o do cadastro, inteiro. Era aqui que o CNPJ era digitado e a
-   * Receita consultada; agora quem não está no cadastro entra pelo "+" do
-   * próprio seletor.
+   * Consulta do CNPJ: o CADASTRO da casa primeiro, a Receita depois.
    *
-   * Outro documento = outro fornecedor (18/11/2026): os bancários do anterior
-   * não ficam na OS do novo (vêm os do cadastro, ou o histórico completa). O
-   * MESMO fornecedor escolhido de novo só refresca os dados do cadastro.
-   * OS emitida trocada vira nova versão ao salvar (`exigeNovaVersaoPorFornecedor`).
+   * Antes ia direto à BrasilAPI, e isso desfazia memória: Inscrição Estadual e
+   * Municipal, dados bancários e representante não existem em fonte pública —
+   * alguém da casa digitou aquilo uma vez, e a consulta seguinte sobrescrevia o
+   * registro com o que a API tinha (menos). Agora o fornecedor já cadastrado
+   * devolve tudo o que a casa sabe dele, e a API só completa o que faltar.
+   *
+   * Nenhum dos dois apaga campo: valor vazio na fonte deixa o que está na tela.
    */
-  function escolherFornecedor(f: Fornecedor) {
-    setOs((o) => {
-      if (!o) return o;
-      const mesmo = onlyDigits(o.fornecedor.cnpj) === onlyDigits(f.cnpj);
-      // O mesmo fornecedor numa OS emitida: a foto da emissão não se reescreve.
-      if (mesmo && osEmitida(o)) return o;
-      const fornecedor = mesmo ? { ...o.fornecedor, ...doCadastro(f) } : fornecedorDaOsPeloCadastro(f);
-      return { ...o, fornecedor: comPerfilPeloDocumento(fornecedor) };
-    });
-    if (onlyDigits(os!.fornecedor.cnpj) !== onlyDigits(f.cnpj)) setBancoDaOs("");
-  }
+  async function consultar() {
+    const cnpj = os!.fornecedor.cnpj;
+    const digitos = onlyDigits(cnpj);
+    /*
+     * OUTRO DOCUMENTO = outro fornecedor (18/11/2026). O que está na tela é do
+     * anterior — banco, inscrições, representante — e não pode ficar nesta OS
+     * nem ir para o cadastro do novo ao salvar. Zera antes de buscar.
+     */
+    const outroDocumento = !!cnpjBuscado.current && cnpjBuscado.current !== digitos;
+    cnpjBuscado.current = digitos;
+    /** A resposta que chega depois de o documento mudar de novo é descartada. */
+    const aindaEste = () => cnpjBuscado.current === digitos;
+    if (outroDocumento) setOs((o) => (o ? { ...o, fornecedor: fornecedorVazio("", o.fornecedor.cnpj) } : o));
+    const ieAntes = outroDocumento ? "" : os!.fornecedor.inscricaoEstadual;
+    setCnpjMsg("");
+    setConsultandoCnpj(true);
+    try {
+      const cadastrado = await repo.fornecedores.porCnpj(cnpj).catch(() => undefined);
+      if (!aindaEste()) return;
+      if (cadastrado) updF(doCadastro(cadastrado));
+      // CPF não tem fonte pública: sem cadastro, os dados são digitados aqui (e
+      // vão para o cadastro ao salvar a OS).
+      if (digitos.length === 11) {
+        setCnpjMsg(cadastrado ? `Dados vindos do cadastro do fornecedor (${cadastrado.razaoSocial || cadastrado.nomeFantasia}).` : "CPF sem cadastro: preencha os dados abaixo — eles vão para o cadastro ao salvar a OS.");
+        return;
+      }
 
-  /**
-   * Corrigiu o cadastro pelo "Abrir cadastro": a OS mostra a correção na hora.
-   * Os bancários ficam como estão na OS — o popup não mexe neles, e a OS pode
-   * ter os mais novos (eles voltam ao cadastro ao salvar a OS).
-   */
-  function aoSalvarCadastro(f: Fornecedor) {
-    setCadastroAberto(null);
-    void recarregarCadastroForn();
-    // Cadastrou OUTRO documento pelo popup: é uma troca de fornecedor.
-    if (onlyDigits(os!.fornecedor.cnpj) !== onlyDigits(f.cnpj)) {
-      escolherFornecedor(f);
-      return;
+      // Já cadastrado E com o essencial preenchido: não há o que buscar fora.
+      //
+      // Os CNAEs contam como essencial. O cadastro da casa é ANTERIOR a eles,
+      // então o fornecedor já cadastrado caía aqui e voltava sem atividade
+      // nenhuma — e a lista de CNAE da nota ficava vazia para sempre, por mais
+      // vezes que se consultasse o CNPJ. É o que dava a impressão de que a
+      // busca por cartão CNPJ não trazia as opções certas: ela não era feita.
+      const completo =
+        !!cadastrado?.razaoSocial &&
+        !!cadastrado?.endereco &&
+        !!cadastrado?.perfilTributario &&
+        !!cadastrado?.cnaes?.length;
+      if (completo) {
+        setCnpjMsg(`Dados vindos do cadastro do fornecedor (${cadastrado.razaoSocial}). Perfil: ${cadastrado.perfilTributario}.`);
+        return;
+      }
+      if (!flags.consultaCnpj) {
+        setCnpjMsg(cadastrado ? "Dados vindos do cadastro do fornecedor." : "Fornecedor sem cadastro: preencha os dados abaixo.");
+        return;
+      }
+
+      const d = await consultarCnpj(cnpj);
+      if (!aindaEste()) return;
+      updF(semVazios({
+        razaoSocial: d.razaoSocial, nomeFantasia: d.nomeFantasia, endereco: d.endereco,
+        perfilTributario: d.perfilTributario, email: d.email, telefone: d.telefone,
+        // A pesquisa não achou IE: "Isenta" (29/09/2026); o que já estava escrito vence.
+        inscricaoEstadual: d.inscricaoEstadual || ieAntes || "Isenta",
+      }));
+      if (d.cnaes?.length) {
+        updF({ cnaes: d.cnaes });
+        // Devolve ao cadastro o que a Receita disse: a próxima OS deste
+        // fornecedor já abre com as atividades certas, sem nova consulta.
+        if (cadastrado && !cadastrado.cnaes?.length) {
+          await repo.fornecedores.salvar({ ...cadastrado, cnaes: d.cnaes }).catch(() => undefined);
+        }
+      }
+      setCnpjMsg(
+        cadastrado
+          ? `Cadastro do fornecedor completado com os dados públicos. Perfil: ${d.perfilTributario}.`
+          : `Perfil: ${d.perfilTributario}. Dados preenchidos pela BrasilAPI.`
+      );
+    } catch (e) {
+      if (aindaEste()) setCnpjMsg((e as Error).message);
+    } finally {
+      setConsultandoCnpj(false);
     }
-    // Emitida segue com a foto do dia da emissão: corrigir o cadastro não a reescreve.
-    if (osEmitida(os!)) return;
-    const { dadosBancarios: _bancarios, ...cadastrais } = doCadastro(f);
-    void _bancarios;
-    setOs((o) => (o ? { ...o, fornecedor: comPerfilPeloDocumento({ ...o.fornecedor, ...cadastrais }) } : o));
-  }
-
-  /** Abre o cadastro do fornecedor desta OS — ou um cadastro novo já com o documento dela. */
-  async function abrirCadastroDoFornecedor() {
-    const doc = os!.fornecedor.cnpj;
-    const existente = (cadastroForn ?? []).find((x) => onlyDigits(x.cnpj) === onlyDigits(doc))
-      ?? (doc ? await repo.fornecedores.porCnpj(doc).catch(() => undefined) : undefined);
-    setCadastroAberto(existente ? structuredClone(existente) : { ...fornecedorVazio("", doc), cnaes: [], contatos: [] });
   }
 
   async function descricaoIA() {
@@ -1077,23 +1244,18 @@ export function OsForm() {
   }
 
   /**
-   * Os DADOS BANCÁRIOS corrigidos na OS voltam ao cadastro (24/11/2026).
-   *
-   * Até aqui era `devolverAoCadastro` (18/11/2026), que devolvia ao cadastro
-   * TUDO o que se editava no bloco do fornecedor. Com o bloco virando leitura
-   * do cadastro, razão social, endereço, inscrições, telefone, e-mail e
-   * representante se corrigem no próprio cadastro ("Abrir cadastro") — devolver
-   * da OS só arriscaria levar de volta uma foto velha. Os bancários continuam
-   * editáveis na OS (onde eles moram ainda não foi decidido), então só eles
-   * seguem voltando. Falhar aqui não desfaz a OS salva — só avisa.
+   * O que a OS completou ou corrigiu no fornecedor VOLTA para o cadastro
+   * (18/11/2026): é assim que a próxima OS dele já nasce certa. Falhar aqui não
+   * desfaz a OS salva — só avisa.
    */
-  async function devolverBancariosAoCadastro(fornecedor: Fornecedor, antes: Fornecedor | undefined) {
+  async function devolverAoCadastro(fornecedor: Fornecedor, antes: Fornecedor | undefined) {
     try {
       const cadastro = fornecedor.cnpj ? await repo.fornecedores.porCnpj(fornecedor.cnpj) : undefined;
-      const atualizado = bancariosAtualizadosPelaOs(cadastro, fornecedor, antes);
+      // Só o que mudou nesta edição (ver `cadastroAtualizadoPelaOs`).
+      const atualizado = cadastroAtualizadoPelaOs(cadastro, fornecedor, antes, documentoCompleto);
       if (atualizado) await repo.fornecedores.salvar(atualizado);
     } catch (e) {
-      toast(`OS salva, mas os dados bancários não foram levados ao cadastro do fornecedor: ${(e as Error).message}`, "warning");
+      toast(`OS salva, mas o cadastro do fornecedor não foi atualizado: ${(e as Error).message}`, "warning");
     }
   }
 
@@ -1122,9 +1284,48 @@ export function OsForm() {
       camposDaOs(gravadaParaRevisao ?? comPatchParaRevisao),
       jaRevisados,
     );
+    /*
+     * CONTRATO DISPENSADO NESTA OS (27/11/2026). A coluna Contrato da EC é quem
+     * manda, então salvar com o "Não se aplica" ligado muda os itens desta OS
+     * lá — todos eles: a OS tem um contrato só. Pergunta antes, porque mexe em
+     * outro documento.
+     */
+    const linhasDaOsNaEc = (ecCtx?.linhas ?? []).filter((l) => os!.ecLinhaIds.includes(l.id));
+    const dispensarContrato = dispensaDeContratoPendente(comPatchParaRevisao, linhasDaOsNaEc);
+    if (dispensarContrato) {
+      const n = os!.ecLinhaIds.length;
+      const ok = await confirmar({
+        titulo: "Dispensar o contrato desta OS?",
+        mensagem:
+          `${n === 1 ? "O item desta OS passa" : `Os ${n} itens desta OS passam`} a “Não se Aplica” na coluna Contrato da EC, ` +
+          "o bloco Dados para Contrato sai da OS e a pendência de emitir contrato é encerrada. " +
+          "A EC continua na mesma versão. Para voltar atrás, mude a coluna Contrato na EC.",
+        confirmarTexto: "Dispensar e salvar",
+      });
+      if (!ok) return undefined;
+    }
     const querRevisao = momentoDeRevisar && pendentes.length > 0 && (await perguntarRevisao(pendentes.length));
     setBusy(true);
     try {
+      // A EC primeiro: se ela não gravar, a OS não pode ficar dizendo "sem
+      // contrato" com a EC ainda pedindo um. Relê antes de gravar, como toda
+      // mudança de status, para não pisar no que outra pessoa mexeu.
+      let ecDepois = ecCtx;
+      if (dispensarContrato && ecCtx) {
+        const atual = await repo.ecs.obter(ecCtx.id);
+        if (!atual) throw new Error("a EC desta OS não foi encontrada");
+        ecDepois = await repo.ecs.salvar({
+          ...atual,
+          linhas: aplicarMudancaDeStatus(atual.linhas, os!.ecLinhaIds, { contrato: "Não se Aplica" }),
+        });
+        setEcCtx(ecDepois);
+        auditar({
+          categoria: "OS",
+          acao: "os.contrato.dispensar",
+          mensagem: `Contrato dispensado pela OS: ${os!.ecLinhaIds.length} item(ns) da EC passaram a “Não se Aplica”`,
+          alvoId: os!.id,
+        });
+      }
       // O BV é gravado na própria OS (a Produção negocia), mas depende do
       // `valorTotal`, que mora no bloco restrito. Para quem não vê o financeiro
       // a RLS devolve zero — recalcular aqui gravaria BV = R$ 0,00 por cima do
@@ -1152,7 +1353,7 @@ export function OsForm() {
         revisada = aplicarNaOs(comPatchParaRevisao, somenteMaiusculas(pendentes));
       }
 
-      // Para devolver ao cadastro só os bancários que esta edição mudou — e
+      // Para devolver ao cadastro só o que esta edição mudou no fornecedor — e
       // nada quando a OS já estava emitida (a foto dela é de outro dia).
       const fornecedorAntes = fornecedorGravado.current;
       const jaEmitida = osEmitida(os!);
@@ -1165,8 +1366,8 @@ export function OsForm() {
         credenciamento: { ...os!.credenciamento, linkFormulario: linkCred },
         financeiro: { ...os!.financeiro, bvValor },
       });
-      iniciar(ecCtx ? aplicarAutoPreenchimento(salvo, ecCtx) : salvo);
-      if (!jaEmitida) await devolverBancariosAoCadastro(salvo.fornecedor, fornecedorAntes);
+      iniciar(ecDepois ? aplicarAutoPreenchimento(salvo, ecDepois) : salvo);
+      if (!jaEmitida) await devolverAoCadastro(salvo.fornecedor, fornecedorAntes);
       toast("OS salva.", "success");
       usePendencias.getState().carregar(true); // atualiza os badges de pendência
       guard.liberar();
@@ -1174,7 +1375,7 @@ export function OsForm() {
       // "navegada" — como é a mesma rota da edição, a pessoa continuava no
       // formulário aberto.
       setEditando(false);
-      rolarPara(0);
+      window.scrollTo({ top: 0 });
       navigate(`/ordens/${salvo.id}`);
       return salvo;
     } catch (e) {
@@ -1314,9 +1515,9 @@ export function OsForm() {
   }
 
   /**
-   * O botão da Produção. Na OS cultural com contrato, a OS vai primeiro para a
-   * Direção de Produção validar os Dados para Contrato (11/11/2026); nas
-   * outras, direto para o Financeiro, como sempre.
+   * O botão da Produção. Na OS cultural — com ou sem contrato —, a OS vai
+   * primeiro para a Direção de Produção revisar (11/11/2026, estendido em
+   * 27/11/2026); na corporativa, direto para o Financeiro, como sempre.
    */
   async function enviarDaProducao() {
     if (validaContrato) {
@@ -1372,6 +1573,48 @@ export function OsForm() {
   }
 
   /**
+   * A CONVERSA DA OS GRAVA NA HORA (27/11/2026), como a da EC e a das abas do
+   * projeto. Ela ficava só na tela até a OS inteira ser salva: quem respondia
+   * com a OS em leitura — ou numa OS emitida, que nem se edita — perdia a
+   * resposta, e a pendência continuava com quem já tinha respondido.
+   *
+   * A OS é relida antes de gravar, para a mensagem de outra pessoa que chegou
+   * nesse meio-tempo não ser apagada. OS ainda não salva (sem id) guarda a
+   * conversa na tela e a leva no primeiro salvamento.
+   */
+  async function gravarObservacoes(novas: Observacao[]) {
+    const anteriores = os!.observacoes ?? [];
+    setOs((o) => (o ? { ...o, observacoes: novas } : o)); // otimista: a conversa não espera o servidor
+    if (!os!.id) return;
+    try {
+      const removidas = new Set(anteriores.filter((a) => !novas.some((n) => n.id === a.id)).map((a) => a.id));
+      const noBanco = (await repo.oss.obter(os!.id))?.observacoes ?? [];
+      const mescladas = noBanco.filter((o) => !removidas.has(o.id));
+      for (const n of novas) {
+        const i = mescladas.findIndex((m) => m.id === n.id);
+        if (i >= 0) mescladas[i] = n;
+        else mescladas.push(n);
+      }
+      const salvas = await repo.oss.salvarObservacoes(os!.id, mescladas);
+      setOs((o) => (o ? { ...o, observacoes: salvas } : o));
+      // A conversa já está gravada: não conta como alteração pendente da OS.
+      setBaseline((b) => (b ? JSON.stringify({ ...(JSON.parse(b) as Os), observacoes: salvas }) : b));
+      // A bolinha de quem ficou com a vez acende (ou apaga) na hora.
+      usePendencias.getState().carregar(true);
+    } catch (e) {
+      const mensagem = (e as Error).message ?? "";
+      // Banco ainda sem a função `salvar_observacoes_os` (migration não aplicada):
+      // vale o comportamento antigo — a conversa fica na tela e é gravada com a OS.
+      if (/salvar_observacoes_os|could not find the function|PGRST202/i.test(mensagem)) {
+        toast("Observação anotada: ela será gravada quando a OS for salva.", "info");
+        return;
+      }
+      setOs((o) => (o ? { ...o, observacoes: anteriores } : o));
+      toast(`Não foi possível salvar a observação: ${mensagem}`, "danger");
+    }
+  }
+
+  /**
    * EMITIR a OS — o fim do ciclo EC → OS → EC.
    *
    * Duas coisas acontecem juntas, e é isso que fecha o circuito: a OS vira
@@ -1402,6 +1645,35 @@ export function OsForm() {
       toast(`Falta fechar a contratação: ${problemasContratacao[0]}${problemasContratacao.length > 1 ? ` (+${problemasContratacao.length - 1})` : ""}`, "danger");
       return;
     }
+    // A FORMA DE PAGAMENTO é obrigatória (27/11/2026): sem ela o Financeiro não sabe
+    // por onde pagar. Só é cobrada de quem enxerga o bloco de faturamento.
+    if (verFinanceiro && !meioPagamento) {
+      destacarElemento(ID_FORMA_PAGAMENTO, "pendencia");
+      toast("Antes de emitir, escolha a Forma de Pagamento nos Dados Emissão Faturamento.", "danger");
+      return;
+    }
+    // CONTRATO PENDENTE (27/11/2026): OS com contrato não sai sem ele. Vale o
+    // conteúdo de AGORA — contrato emitido e depois alterado (ou herdado de
+    // uma versão anterior da OS) precisa ser emitido de novo antes da OS.
+    if (haContrato) {
+      let emitido = !!os!.contrato.versaoEmitida;
+      if (emitido && !editando) {
+        try {
+          emitido = (await prepararContrato()).jaEmitido;
+        } catch {
+          // Sem conseguir montar o contrato para comparar, vale o que está gravado.
+        }
+      }
+      if (!emitido) {
+        toast(
+          os!.contrato.versaoEmitida
+            ? "O contrato mudou desde a última emissão. Use \"Emitir Contrato PDF\" antes de emitir a OS."
+            : "Esta OS tem contrato e ele ainda não foi emitido. Use \"Emitir Contrato PDF\" antes de emitir a OS.",
+          "danger"
+        );
+        return;
+      }
+    }
     // PROJETO INCENTIVADO incompleto nos Dados Gerais (18/11/2026): a OS só lê
     // esses dados de lá, e emitir sem eles mandaria a nota (e o contrato) sem o
     // projeto, a lei ou o código. Antes havia um nome provisório e a lei
@@ -1410,21 +1682,24 @@ export function OsForm() {
       toast(`Antes de emitir, preencha nos Dados Gerais do projeto: ${faltaIncentivo.join(", ")}.`, "danger");
       return;
     }
-    // OS cultural com contrato que não passou pela Direção de Produção (as que já
-    // estavam no Financeiro antes de 11/11/2026, por exemplo): emitir pede
-    // confirmação, e o caminho certo é devolver para a validação.
-    if (contratoCultural && haContrato && !os!.contrato.validadoEm) {
+    // OS cultural que não passou pela Direção de Produção (as que já estavam no
+    // Financeiro antes de a etapa valer para elas, por exemplo): emitir pede
+    // confirmação, e o caminho certo é devolver para a revisão. Com ou sem
+    // contrato (27/11/2026).
+    if (contratoCultural && !os!.contrato.validadoEm) {
       if (!(await confirmar({
         titulo: "Esta OS não passou pela revisão da Direção de Produção",
         mensagem:
-          "Esta OS é cultural e tem contrato, mas não passou pela revisão da Direção de Produção. O caminho certo é \"Devolver à etapa anterior\" até ela. Emitir assim mesmo?",
+          "Esta OS é cultural e não passou pela revisão da Direção de Produção. O caminho certo é \"Devolver à etapa anterior\" até ela. Emitir assim mesmo?",
         confirmarTexto: "Emitir sem revisão",
       }))) return;
     }
     if (!(await confirmar({
       titulo: `Emitir a OS ${os!.numero}?`,
-      mensagem: "A OS passa a Emitida e os itens da EC que ela consolida ficam com a OS em OK. Depois disso, o que mudar exige uma nova versão.",
-      confirmarTexto: "Emitir OS",
+      mensagem:
+        "Baixar o PDF é emitir a OS: ela passa a Emitida, os itens da EC que ela consolida ficam com a OS em OK, " +
+        "o PDF é salvo na pasta do projeto e abre para você enviar ao fornecedor. Depois disso, o que mudar exige uma nova versão.",
+      confirmarTexto: "Emitir e baixar PDF",
     }))) return;
     const emitida = await salvar("Emitida", { fase: "emitida" });
     if (!emitida) return;
@@ -1434,48 +1709,40 @@ export function OsForm() {
       toast(`A OS foi emitida, mas os itens da EC não foram fechados: ${(e as Error).message}`, "warning");
     }
     setEditando(false);
+    await entregarPdf(emitida);
   }
 
   /**
-   * UM PRIMÁRIO POR TELA (24/11/2026). O comando principal de cada fase é a
-   * PASSAGEM DE BASTÃO (enviar à Direção, ao Financeiro, ao Back-office, emitir).
-   * Quando ela existe, "Editar OS" e "Editar cronograma" ficam secundários; em
-   * edição, o primário é o "Salvar" e a passagem fica secundária — salvar vem antes
-   * de passar adiante. Nada muda de lugar nem de regra: só o peso do botão.
+   * O PDF da OS (27/11/2026): salvo na pasta do projeto, baixado e aberto numa aba.
+   * Só existe para a OS EMITIDA — baixar o PDF de uma OS em andamento é emiti-la.
    */
-  const temPassagemDeBastao =
-    !encerradaDoc &&
-    ((podeEditar && fase === "producao" && !!os.id) ||
-      (podeValidarContrato && fase === "direcao") ||
-      (editaFinOs && fase === "financeiro") ||
-      (podeEmitir && fase === "backoffice"));
-  const varianteBastao = editando || editandoCronograma ? "secondary" : "primary";
+  async function entregarPdf(alvo: Os) {
+    setBusy(true);
+    try {
+      const pasta = await entregarOsPdf(alvo, ecCtx!, { restrito: verValoresEc, naPasta: true });
+      if (pasta?.status === "ok") toast("PDF da OS salvo na pasta do projeto.", "success");
+      else if (pasta?.status === "ja-existia") toast("Esta versão do PDF já estava na pasta do projeto.", "info");
+      else if (pasta?.status === "sem-pasta") toast("O projeto não tem o link da pasta nos Dados Gerais: o PDF foi só baixado.", "warning");
+      else if (pasta?.status === "erro") toast(`O PDF foi baixado, mas não foi salvo na pasta do projeto: ${pasta.erro}`, "warning");
+    } catch (e) {
+      toast(`Não foi possível gerar o PDF da OS: ${(e as Error).message}`, "danger");
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  /*
-   * MAPA DA TELA DA OS — de cima para baixo, para quem for mexer aqui:
-   *
-   *  cabeçalho (PageShell)   número, selo, legenda, balão de Observações e o MENU
-   *                          (Editar/Revisar/Salvar · nova versão · arquivar · PDF ·
-   *                          contrato · passagem de bastão · devolver)
-   *  barra do projeto        a pasta (FolderTabsBar) com a aba OS acesa
-   *  painel
-   *   1. Etapa da OS         linha do tempo das fases + o que trava a emissão
-   *                          (é a âncora das pendências "da OS": enviar, emitir)
-   *   2. Produção            Ordem de Serviço · Dados do Cliente · Dados do Projeto ·
-   *                          Dados do Fornecedor
-   *   3. Contratação         Detalhamento da Contratação (partes da Produção e do
-   *                          Financeiro, cada uma no seu fieldset)
-   *   4. Execução            Cronograma | Logística | Infraestrutura
-   *   5. Observações Gerais  (o texto que SAI no documento — a conversa da equipe
-   *                          é o balão do cabeçalho, que não sai)
-   *   6. Financeiro          Acertos Financeiros · Dados para Contrato · Resumo dos
-   *                          Custos · Dados Emissão Faturamento · Faturamento e Contrato
-   *   7. Passagem de bastão  repetida no fim do formulário (secundária: o primário
-   *                          é o do cabeçalho, que acompanha a rolagem)
-   *
-   * Cada bloco é um `CardOs` (recolhível, imita a planilha da Pólobh) e cada área
-   * trava os seus campos com `fieldset disabled` conforme a fase.
-   */
+  /** BAIXAR PDF: emitida, entrega o arquivo; em andamento, é a emissão — de quem emite, na vez do Back-office. */
+  async function baixarPdf() {
+    if (!os) return;
+    if (osEmitida(os)) return void (await entregarPdf(os));
+    if (os.status === "Arquivada") return toast("OS arquivada não é emitida: abra a versão vigente.", "info");
+    if (!podeEmitir || fase !== "backoffice") {
+      return toast("Baixar o PDF emite a OS, e a emissão é do Back-office, na etapa de emissão. Para conferir antes, use \"OS PDF\".", "info");
+    }
+    if (editando && sujo) return toast("Salve a OS antes de emiti-la: o PDF sai do que está gravado.", "info");
+    await emitirOs();
+  }
+
   return (
     <FaseDaOsCtx.Provider value={encerradaDoc ? null : fase}>
     <PageShell
@@ -1487,29 +1754,22 @@ export function OsForm() {
       // Serviço" —, gastando uma linha do cabeçalho grudado para repetir. Que
       // documento é este, a barra do projeto já diz: a aba OS está acesa.
       title={os.numero}
-      titleAdornment={<Badge tom={tomStatusOs[os.status]}>{os.status}</Badge>}
+      titleAdornment={
+        <>
+          <Badge tom={tomStatusOs[os.status]}>{os.status}</Badge>
+          {/* O ID da OS, discreto ao lado do status (27/11/2026): o nome é longo e
+              parecido entre versões; o número é o que separa uma da outra. */}
+          {typeof os.codigo === "number" && os.codigo > 0 && (
+            <span className="text-[12px] font-bold tracking-[0.06em] text-ink-3 tabular-nums" title="ID da OS">
+              ID {String(os.codigo).padStart(4, "0")}
+            </span>
+          )}
+        </>
+      }
       legenda={<LegendaProjeto info={os.projeto ?? ecCtx.projeto} projetoId={ecCtx.projetoId} />}
       // O segundo cabeçalho do projeto: a OS é uma página interna dele, e sem
       // esta barra quem entrava aqui perdia toda a referência de onde estava.
       subabas={ecCtx.projetoId ? <BarraProjeto projetoId={ecCtx.projetoId} atual="os" /> : undefined}
-      painel
-      // A CONVERSA da OS (pedido de 09/09/2026: quem abre uma OS costuma abrir
-      // por causa do que foi dito nela) é o balão no canto do cabeçalho desde
-      // 24/11/2026 — sempre à vista, sem empurrar os quinze blocos para baixo.
-      // Não sai em documento, e-mail nem planilha. Grava junto com o "Salvar",
-      // como sempre. Sem `ancoraDom`: a âncora da OS (os.id) é também a de
-      // "concluir e enviar", e mora na faixa de etapas — não na gaveta.
-      topAction={
-        <ObservacoesDaTela
-          key={os.id || "nova"}
-          ancora={os.id}
-          contexto={`OS ${os.numero}`}
-          observacoes={os.observacoes}
-          usuarios={usuarios}
-          minhas={pendenciasDoUsuario.filter((x) => x.tipo === "os.observacao" && x.osId === os.id).length}
-          onChange={(observacoes) => setOs((o) => (o ? { ...o, observacoes } : o))}
-        />
-      }
       acoes={
         /*
          * O MENU DA OS, como o da EC (15/09/2026).
@@ -1537,7 +1797,6 @@ export function OsForm() {
           {!editando && (podeEditar || editaFinOs || podeValidarContrato) && !emitida && !encerradaDoc && (
             <Button
               size="sm"
-              variant={temPassagemDeBastao ? "secondary" : "primary"}
               icon={<IcPencil width={15} height={15} />}
               // Travado por outra pessoa: o botão fica desligado com o motivo à
               // mão, em vez de abrir a edição e recusar o salvamento no fim.
@@ -1553,7 +1812,6 @@ export function OsForm() {
           {!editando && !editandoCronograma && emitida && !encerradaDoc && (podeEditar || podeEmitir) && (
             <Button
               size="sm"
-              variant={temPassagemDeBastao ? "secondary" : "primary"}
               icon={<IcPencil width={15} height={15} />}
               disabled={trava.travado}
               title={trava.travado ? trava.aviso : "Ajusta datas, horários e etapas do fornecedor sem gerar nova versão da OS"}
@@ -1606,6 +1864,9 @@ export function OsForm() {
                   if (baseline) {
                     const gravada = JSON.parse(baseline) as Os;
                     setOs(gravada);
+                    // A busca automática volta a partir do fornecedor gravado.
+                    cnpjBuscado.current = onlyDigits(gravada.fornecedor.cnpj);
+                    setCnpjMsg("");
                   }
                   setEditando(false);
                 }}
@@ -1677,21 +1938,20 @@ export function OsForm() {
 
           {/* A PASSAGEM DE BASTÃO — o comando principal de cada fase. */}
           {podeEditar && fase === "producao" && os.id && !encerradaDoc && (
-            <Button size="sm" variant={varianteBastao} icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
+            <Button size="sm" icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
               {validaContrato ? "Enviar OS para Revisão da Direção" : "Enviar OS para Revisão da Coordenação Administrativo-Financeira"}
             </Button>
           )}
           {/* DIREÇÃO DE PRODUÇÃO (11/11/2026): confere os Dados para Contrato da
               OS cultural e passa a OS ao Financeiro. */}
           {podeValidarContrato && fase === "direcao" && !encerradaDoc && (
-            <Button size="sm" variant={varianteBastao} icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
+            <Button size="sm" icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
               Enviar OS para Revisão da Coordenação Administrativo-Financeira
             </Button>
           )}
           {editaFinOs && fase === "financeiro" && !encerradaDoc && (
             <Button
               size="sm"
-              variant={varianteBastao}
               icon={<IcSend width={15} height={15} />}
               disabled={busy}
               onClick={() => void avancarFase("backoffice", {
@@ -1706,9 +1966,17 @@ export function OsForm() {
           {/* A emissão é do BACK-OFFICE, e pede a chave dela (`oss.emitir`).
               Com `oss.editar`, quem monta a OS — a Produção — emitiria o
               documento que a fase acabou de tirar das mãos dela. */}
+          {/* BAIXAR PDF = EMITIR (27/11/2026): na vez do Back-office, o mesmo
+              clique emite, salva na pasta do projeto e abre o PDF. Emitida, só
+              entrega o arquivo de novo. */}
           {podeEmitir && fase === "backoffice" && !encerradaDoc && (
-            <Button size="sm" variant={varianteBastao} icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void emitirOs()}>
-              Emitir OS
+            <Button size="sm" icon={<IcDownload width={15} height={15} />} disabled={busy} onClick={() => void baixarPdf()}>
+              Baixar PDF e emitir OS
+            </Button>
+          )}
+          {emitida && !encerradaDoc && (
+            <Button variant="secondary" size="sm" icon={<IcDownload width={15} height={15} />} disabled={busy} onClick={() => void baixarPdf()}>
+              Baixar PDF
             </Button>
           )}
           {fase !== "producao" && !emitida && !encerradaDoc && (podeEditar || editaFinOs || podeValidarContrato) && (
@@ -1729,17 +1997,14 @@ export function OsForm() {
           defeito) e as pendências que travam a emissão, que levam ao campo. */}
       <section
         aria-label="Etapa da OS"
-        // Âncora das pendências "da OS" (concluir e enviar, a vez de cada fase):
-        // antes era o cartão de conversa, que agora mora na gaveta do cabeçalho.
-        id={os.id ? idAncoraPendencia(os.id) : undefined}
         className={cx(
-          "mb-4 rounded-lg border px-4 pt-4 pb-3",
-          emitida ? "border-success/40 bg-success-soft/40" : "border-border bg-card"
+          "mb-4 rounded-card border px-4 pt-4 pb-3 shadow-card",
+          emitida ? "border-success/40 bg-success-soft/40" : "border-border-soft bg-surface"
         )}
       >
         <Stepper value={encerradaDoc ? -1 : fasesDoCaminho(validaContrato).indexOf(fase)}>
           {fasesDoCaminho(validaContrato).map((f, i, etapas) => (
-            <StepperItem key={f} step={i} completed={emitida && !encerradaDoc} className="relative flex-1 flex-col!">
+            <StepperItem key={f} step={i} completed={emitida && !encerradaDoc} className="relative flex-1 !flex-col">
               <StepperTrigger asChild className="flex-col gap-2 text-center">
                 <StepperIndicator />
                 <div className="space-y-0.5 px-1">
@@ -1748,12 +2013,12 @@ export function OsForm() {
                 </div>
               </StepperTrigger>
               {i < etapas.length - 1 && (
-                <StepperSeparator className="absolute top-4 left-[calc(50%+1.5rem)] right-[calc(-50%+1.5rem)] -order-1 m-0 -translate-y-1/2 w-auto! flex-none!" />
+                <StepperSeparator className="absolute top-4 left-[calc(50%+1.5rem)] right-[calc(-50%+1.5rem)] -order-1 m-0 -translate-y-1/2 !w-auto !flex-none" />
               )}
             </StepperItem>
           ))}
         </Stepper>
-        <div className="mt-3 pt-2.5 border-t border-border-soft flex items-center gap-x-3 gap-y-1 flex-wrap text-xs text-ink-2">
+        <div className="mt-3 pt-2.5 border-t border-border-soft flex items-center gap-x-3 gap-y-1 flex-wrap text-[12.5px] text-ink-2">
           <span>{ESPERANDO_FASE[fase]}</span>
           {os.faseEm && <span className="text-ink-3">desde {dataBR(os.faseEm)}</span>}
           {!editando && !emitida && !encerradaDoc && (podeEditar || editaFinOs || podeValidarContrato) && (
@@ -1761,7 +2026,7 @@ export function OsForm() {
           )}
         </div>
         {!emitida && !encerradaDoc && (problemasContratacao.length > 0 || pendenciasAbertasDaOs.length > 0) && (
-          <ul className="mt-2 space-y-0.5 text-xs">
+          <ul className="mt-2 space-y-0.5 text-[12.5px]">
             {problemasContratacao.map((m) => (
               <li key={m}>
                 <button type="button" className="text-left text-danger font-bold hover:underline" onClick={() => destacarElemento(ID_FORMAS_PAGAMENTO, "pendencia")}>{m}</button>
@@ -1777,6 +2042,20 @@ export function OsForm() {
       </section>
 
       <div className="space-y-4">
+        {/* A CONVERSA vem primeiro (pedido de 09/09/2026), e com o mesmo rótulo
+            da EC: quem abre uma OS costuma abrir por causa do que foi dito nela
+            — "o fornecedor mudou o valor", "falta o Pix" —, e no fim da tela
+            isso ficava atrás de quinze blocos. Não sai em documento, e-mail nem
+            planilha: é o corredor da equipe. */}
+        <CardConversa
+          ancora={os.id}
+          ancoraDom={idAncoraPendencia(os.id)}
+          observacoes={os.observacoes}
+          usuarios={usuarios}
+          minhas={pendenciasDoUsuario.filter((x) => x.tipo === "os.observacao" && x.osId === os.id).length}
+          onChange={(observacoes) => void gravarObservacoes(observacoes)}
+        />
+
         {/* OS BLOCOS DA PRODUÇÃO ficam em leitura assim que a OS passa adiante.
             `fieldset disabled` trava input, select, textarea e botão de uma vez,
             sem cada campo precisar saber da fase — o mesmo recurso da aba Dados
@@ -1796,9 +2075,7 @@ export function OsForm() {
           <LinhaOs label="Itens consolidados"><Auto v={`${os.ecLinhaIds.length} linha(s) da EC`} /></LinhaOs>
         </CardOs>
 
-        {/* DADOS DO CLIENTE — leitura do cadastro do cliente do projeto (o dos
-            Dados Gerais), ao vivo até a emissão e foto depois dela (ver
-            `osComDadosAtuais`). Nada aqui se digita na OS: corrige-se no projeto. */}
+        {/* DADOS DO CLIENTE — automático da EC */}
         <CardOs secao="Dados do Cliente" area="Produção">
           <LinhaOs label="Cliente"><Auto v={os.cliente.nome} /></LinhaOs>
           <LinhaOs label="Razão Social"><Auto v={os.cliente.razaoSocial} /></LinhaOs>
@@ -1855,93 +2132,59 @@ export function OsForm() {
                   </div>
                 ))
               ) : (
-                <p className="text-xs text-ink-3">Sem cronograma preenchido no projeto.</p>
+                <p className="text-[12.5px] text-ink-3">Sem cronograma preenchido no projeto.</p>
               )}
             </div>
           </LinhaOs>
         </CardOs>
 
-        {/* DADOS DO FORNECEDOR — LEITURA DO CADASTRO (24/11/2026, Módulo 1).
-            O que é do fornecedor (razão social, endereço, inscrições, perfil,
-            representante, telefone, e-mail) vem do cadastro e não se digita na
-            OS: para corrigir, corrige-se o cadastro ("Abrir cadastro", aqui
-            mesmo em popup) e a OS mostra. A troca de fornecedor é pela caixa
-            combinada. Os bancários continuam editáveis aqui, como eram — onde
-            eles devem morar ainda não foi decidido. Emitida, a OS segue com a
-            foto do dia da emissão (ver `projetoAoVivo`). */}
+        {/* DADOS DO FORNECEDOR */}
         <CardOs
           secao="Dados do Fornecedor"
           area="Produção"
           acaoSoAberto
           acaoSecao={
-            <Button variant="soft" size="sm" icon={<IcPencil width={15} height={15} />} onClick={() => void abrirCadastroDoFornecedor()} disabled={busy}>
-              {situacaoForn === "cadastrado" ? "Abrir cadastro" : "Cadastrar fornecedor"}
+            <Button variant="soft" size="sm" icon={<IcSearch width={15} height={15} />} onClick={() => void consultar()} disabled={busy || consultandoCnpj || !flags.consultaCnpj}>
+              {consultandoCnpj ? "Consultando…" : "Consultar CNPJ"}
             </Button>
           }
         >
+          {cnpjMsg && <div className="m-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{cnpjMsg}</div>}
           {/* O aviso vem ANTES do "Salvar", e não como surpresa depois dele: a
               troca não é uma edição, e quem está mexendo precisa saber disso
               enquanto ainda pode desfazer. */}
           {trocouFornecedor && (
-            <div className="m-3 text-xs font-semibold text-warning bg-warning-soft rounded-btn px-3 py-2">
+            <div className="m-3 text-[12.5px] font-semibold text-warning bg-warning-soft rounded-btn px-3 py-2">
               Esta OS está {os.status.toLowerCase()} em nome de{" "}
               {fornecedorGravado.current?.nomeFantasia || fornecedorGravado.current?.razaoSocial || "outro fornecedor"}.
               Ao salvar, ela será arquivada e uma nova versão será criada com o fornecedor novo.
             </div>
           )}
-          {!emitida && situacaoForn === "cadastrado" && faltaNoCadastro.length > 0 && (
-            <AvisoEmLinha tom="atencao" className="m-3">
-              Falta no cadastro deste fornecedor: {faltaNoCadastro.join(", ")}. Complete pelo "Abrir cadastro".
-            </AvisoEmLinha>
-          )}
-          {!emitida && (situacaoForn === "sem-cadastro" || situacaoForn === "sem-documento") && (
-            <AvisoEmLinha tom="atencao" className="m-3">
-              Este fornecedor não está no cadastro: os dados abaixo são os que a OS guardou. Escolha um fornecedor
-              cadastrado ou cadastre-o para a OS passar a ler do cadastro.
-            </AvisoEmLinha>
-          )}
-          {/* A troca continua possível na OS emitida: ao salvar, vira nova versão. */}
-          <LinhaOs label="Fornecedor" hint={emitida ? "(dados do dia da emissão; trocar gera nova versão)" : "(escolha do cadastro)"}>
-            <div className="py-1">
-              <SeletorFornecedor
-                cnpj={os.fornecedor.cnpj}
-                razao={os.fornecedor.razaoSocial}
-                fornecedores={cadastroForn ?? []}
-                onEscolher={escolherFornecedor}
-                onCadastrado={() => void recarregarCadastroForn()}
-                aria-label="Fornecedor da OS"
-              />
-            </div>
-          </LinhaOs>
-          <LinhaOs label="Nome fantasia"><Auto v={os.fornecedor.nomeFantasia} /></LinhaOs>
-          <LinhaOs label="CNPJ/CPF"><Auto v={os.fornecedor.cnpj} /></LinhaOs>
-          <LinhaOs label="Perfil" hint="(regime tributário)"><Auto v={os.fornecedor.perfilTributario} /></LinhaOs>
-          <LinhaOs label="Razão Social"><Auto v={os.fornecedor.razaoSocial} /></LinhaOs>
-          <LinhaOs label="Endereço"><Auto v={os.fornecedor.endereco} /></LinhaOs>
-          <LinhaOs label="Inscrição Estadual"><Auto v={os.fornecedor.inscricaoEstadual} /></LinhaOs>
-          <LinhaOs label="Inscrição Municipal"><Auto v={os.fornecedor.inscricaoMunicipal} /></LinhaOs>
-          <LinhaOs label="Conta PJ / PF">
-            <Select value={os.fornecedor.dadosBancarios.tipoConta} onChange={(e) => updB({ tipoConta: e.target.value as Fornecedor["dadosBancarios"]["tipoConta"] })}>
+          <LinhaOs label="Fornecedor" hint="(nome fantasia)"><Input formato="titulo" value={os.fornecedor.nomeFantasia ?? ""} onChange={(e) => updF({ nomeFantasia: e.target.value })} /></LinhaOs>
+          <LinhaOs label="CNPJ/CPF"><Input value={os.fornecedor.cnpj} onChange={(e) => updF({ cnpj: maskCpfCnpjInput(e.target.value) })} inputMode="numeric" placeholder="00.000.000/0000-00" /></LinhaOs>
+          <LinhaOs label="Perfil" hint="(regime tributário)">
+            <Select value={os.fornecedor.perfilTributario} onChange={(e) => updF({ perfilTributario: e.target.value })}>
               <option value="">Selecione…</option>
-              <option value="PJ">PJ</option>
-              <option value="PF">PF</option>
+              {opcoesPerfilTributario(os.fornecedor.perfilTributario).map((perfil) => (
+                <option key={perfil}>{perfil}</option>
+              ))}
             </Select>
           </LinhaOs>
-          <LinhaOs label="Banco" hint={bancoDaOs ? `(dados da ${bancoDaOs}, usada antes por este fornecedor)` : undefined}><Input value={os.fornecedor.dadosBancarios.banco} sugestoes={[...new Set([...bancos, ...sugestoes.valores.bancoFornecedor])]} onChange={(e) => updB({ banco: e.target.value })} /></LinhaOs>
-          <LinhaOs label="Agência"><Input value={os.fornecedor.dadosBancarios.agencia} onChange={(e) => updB({ agencia: e.target.value })} /></LinhaOs>
-          <LinhaOs label="Conta Corrente"><Input value={os.fornecedor.dadosBancarios.conta} onChange={(e) => updB({ conta: e.target.value })} /></LinhaOs>
-          <LinhaOs label="Chave Pix"><Input value={os.fornecedor.dadosBancarios.chavePix} onChange={(e) => updB({ chavePix: e.target.value })} /></LinhaOs>
-          <LinhaOs label="Representante"><Auto v={os.fornecedor.representante} /></LinhaOs>
-          <LinhaOs label="Telefone" obrigatorio><Auto v={os.fornecedor.telefone} /></LinhaOs>
-          <LinhaOs label="E-mail" obrigatorio><Auto v={os.fornecedor.email} /></LinhaOs>
+          <LinhaOs label="Razão Social"><Input formato="titulo-empresa" value={os.fornecedor.razaoSocial} onChange={(e) => updF({ razaoSocial: e.target.value })} /></LinhaOs>
+          <LinhaOs label="Endereço"><EnderecoCampos value={os.fornecedor.endereco} onChange={(endereco) => updF({ endereco })} /></LinhaOs>
+          <LinhaOs label="Inscrição Estadual"><Input value={os.fornecedor.inscricaoEstadual} onChange={(e) => updF({ inscricaoEstadual: e.target.value })} /></LinhaOs>
+          <LinhaOs label="Inscrição Municipal">
+            <InscricaoMunicipalInput
+              value={os.fornecedor.inscricaoMunicipal}
+              onChange={(inscricaoMunicipal) => updF({ inscricaoMunicipal })}
+            />
+          </LinhaOs>
+          {/* Os dados bancários foram para os Dados para Faturamento (27/11/2026):
+              só aparecem quando a forma de pagamento é "Dados bancários". */}
+          <LinhaOs label="Representante"><Input formato="titulo" value={os.fornecedor.representante} onChange={(e) => updF({ representante: e.target.value })} /></LinhaOs>
+          <LinhaOs label="Telefone" obrigatorio><TelefoneInput value={os.fornecedor.telefone} onChange={(v) => updF({ telefone: v })} /></LinhaOs>
+          <LinhaOs label="E-mail" obrigatorio><Input value={os.fornecedor.email} onChange={(e) => updF({ email: e.target.value })} /></LinhaOs>
         </CardOs>
-        <JanelaCadastroFornecedor
-          fornecedor={cadastroAberto}
-          cadastro={cadastroForn ?? []}
-          onFechar={() => setCadastroAberto(null)}
-          onSalvo={aoSalvarCadastro}
-          escolher
-        />
 
         {/* O bloco de cima é da PRODUÇÃO; o Detalhamento tem partes dela e uma do
             FINANCEIRO (a escolha da forma de pagamento), e um `fieldset`
@@ -1965,13 +2208,13 @@ export function OsForm() {
               <button
                 type="button"
                 onClick={() => setOs((o) => (o ? { ...o, modalidade: modalidadeSugerida } : o))}
-                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-brand-forte hover:underline"
+                className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-bold text-primary-dark hover:underline"
               >
                 <IcSpark width={13} height={13} /> Sugestão pelos itens: {modalidadeSugerida} — aplicar
               </button>
             )}
             {!os.modalidade && (
-              <p className="mt-1 text-xs font-semibold text-danger">
+              <p className="mt-1 text-[12px] font-semibold text-danger">
                 Informe a modalidade — ela vai no documento que o fornecedor recebe.
               </p>
             )}
@@ -1981,8 +2224,8 @@ export function OsForm() {
               {linhasConsolidadas.map((l) => (
                 <div key={l.id} className="text-sm">
                   <span className="font-bold text-ink">{l.item || "—"}</span>
-                  <span className="text-xs text-ink-3"> · {l.grupo}</span>
-                  {l.descricao && <div className="text-xs text-ink-2">{l.descricao}</div>}
+                  <span className="text-[12px] text-ink-3"> · {l.grupo}</span>
+                  {l.descricao && <div className="text-[12px] text-ink-2">{l.descricao}</div>}
                 </div>
               ))}
             </div>
@@ -2006,7 +2249,7 @@ export function OsForm() {
                 {/* Dentro do Detalhamento (da Produção), esta linha é do Financeiro. */}
                 <EtiquetaArea area="Financeiro" tambem="Produção" />
                 {problemasContratacao.length > 0 && (
-                  <div className="rounded-btn bg-warning-soft px-3 py-2 text-xs text-ink">
+                  <div className="rounded-btn bg-warning-soft px-3 py-2 text-[12.5px] text-ink">
                     <p className="font-bold text-warning">Falta resolver antes de emitir:</p>
                     <ul className="list-disc pl-5 mt-0.5">
                       {problemasContratacao.map((m) => <li key={m}>{m}</li>)}
@@ -2028,7 +2271,7 @@ export function OsForm() {
                   );
                 })}
                 {!os.itens.length && (
-                  <p className="text-xs text-ink-3">Esta OS não está ligada a itens da EC.</p>
+                  <p className="text-[12.5px] text-ink-3">Esta OS não está ligada a itens da EC.</p>
                 )}
               </div>
             </LinhaOs>
@@ -2042,14 +2285,14 @@ export function OsForm() {
               <button
                 type="button"
                 onClick={() => setOs((o) => (o ? { ...o, descritivo: descritivoDaEc } : o))}
-                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-brand-forte hover:underline"
+                className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-bold text-primary-dark hover:underline"
                 title="Substitui o texto acima pelo descritivo atual dos itens da EC (financeiro + detalhado)"
               >
                 <IcSpark width={13} height={13} /> A EC mudou desde que esta OS nasceu — trazer o descritivo atual
               </button>
             )}
             {flags.descritivoIA && (
-              <button onClick={descricaoIA} className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-brand-forte hover:underline">
+              <button onClick={descricaoIA} className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] font-bold text-primary-dark hover:underline">
                 <IcSpark width={14} height={14} /> Gerar com IA
               </button>
             )}
@@ -2074,31 +2317,31 @@ export function OsForm() {
               <div className="py-1.5 space-y-2">
                 {os.orcamento.parcelas.map((pc, i) => (
                   <div key={pc.id ?? i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_150px_150px_auto] gap-2 items-center">
-                    <Input className="h-9! min-w-0 col-span-3 sm:col-span-1" placeholder={`Descrição da ${i + 1}ª parcela`} sugestoes={sugestoes.valores.descricaoParcela} value={pc.descricao} onChange={(e) => updOrc({ parcelas: os.orcamento.parcelas.map((x, j) => (j === i ? { ...x, descricao: e.target.value } : x)) })} />
+                    <Input className="!h-9 min-w-0 col-span-3 sm:col-span-1" placeholder={`Descrição da ${i + 1}ª parcela`} sugestoes={sugestoes.valores.descricaoParcela} value={pc.descricao} onChange={(e) => updOrc({ parcelas: os.orcamento.parcelas.map((x, j) => (j === i ? { ...x, descricao: e.target.value } : x)) })} />
                     <Input
-                      className="h-9! min-w-0"
+                      className="!h-9 min-w-0"
                       type="date"
                       title="Data de pagamento"
                       aria-label={`Data de pagamento da ${i + 1}ª parcela`}
                       value={pc.data ?? ""}
                       onChange={(e) => updOrc({ parcelas: os.orcamento.parcelas.map((x, j) => (j === i ? { ...x, data: e.target.value } : x)) })}
                     />
-                    <NumberInput className="h-9! min-w-0" value={pc.valor} title={refParcelas.valor > 0 ? `Até ${brl(tetoDaParcela(i))} (saldo disponível)` : undefined} onValue={(v) => updOrc({ parcelas: os.orcamento.parcelas.map((x, j) => (j === i ? { ...x, valor: Math.min(v, tetoDaParcela(i)) } : x)) })} />
+                    <CurrencyInput className="!h-9 min-w-0" value={pc.valor} title={refParcelas.valor > 0 ? `Até ${brl(tetoDaParcela(i))} (saldo disponível)` : undefined} onValue={(v) => updOrc({ parcelas: os.orcamento.parcelas.map((x, j) => (j === i ? { ...x, valor: Math.min(v, tetoDaParcela(i)) } : x)) })} />
                     <button className="text-ink-3 hover:text-danger px-2" title="Remover parcela" onClick={() => updOrc({ parcelas: os.orcamento.parcelas.filter((_, j) => j !== i) })}>✕</button>
                   </div>
                 ))}
-                {os.orcamento.parcelas.length === 0 && <p className="text-xs text-ink-3">Sem parcelas. Use “+ Parcela”.</p>}
+                {os.orcamento.parcelas.length === 0 && <p className="text-[12.5px] text-ink-3">Sem parcelas. Use “+ Parcela”.</p>}
 
                 {os.orcamento.parcelas.length > 0 && (
                   <div
                     className={cx(
-                      "flex items-center justify-between gap-3 rounded-btn px-3 py-2 text-xs",
-                      parcelasDivergem ? "bg-danger-soft text-danger font-semibold" : "bg-muted/40 text-ink-2"
+                      "flex items-center justify-between gap-3 rounded-btn px-3 py-2 text-[12.5px]",
+                      parcelasDivergem ? "bg-danger-soft text-danger font-semibold" : "bg-[#FAFAFB] text-ink-2"
                     )}
                   >
                     <span>
-                      Soma das parcelas: <b>{brl(somaParcelas)}</b>
-                      {refParcelas.valor > 0 && <> · saldo a distribuir: <b>{brl(saldoParcelas)}</b></>}
+                      Soma das parcelas: <b className="font-display">{brl(somaParcelas)}</b>
+                      {refParcelas.valor > 0 && <> · saldo a distribuir: <b className="font-display">{brl(saldoParcelas)}</b></>}
                     </span>
                     {parcelasDivergem ? (
                       <span>
@@ -2161,7 +2404,7 @@ export function OsForm() {
             ) : (
             <div className="py-1.5 overflow-x-auto md:overflow-visible">
               {/* Duas colunas vazias na frente: a alça de arraste e as setas. */}
-              <div className={cx(GRADE_CRONOGRAMA, "mb-2 text-xs font-semibold text-muted-foreground px-1")}>
+              <div className={cx(GRADE_CRONOGRAMA, "mb-2 bg-surface py-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3 px-1", GRUDE_CABECALHO)}>
                 <span /><span />
                 <span>Data</span><span>Horário</span><span>Etapa</span><span>Descritivo da contratação</span><span />
               </div>
@@ -2182,10 +2425,10 @@ export function OsForm() {
                             onSubir={() => moverCronograma(i, -1)}
                             onDescer={() => moverCronograma(i, 1)}
                           />
-                          <Input className="h-9!" type="date" value={c.data} onChange={(e) => setCron(i, { data: e.target.value })} />
-                          <Input className="h-9!" placeholder="08h às 18h" sugestoes={sugestoes.valores.horario} value={c.horario} onChange={(e) => setCron(i, { horario: e.target.value })} />
-                          <Input className="h-9!" placeholder="Montagem, Ensaio…" sugestoes={sugestoes.valores.etapaCronograma} value={c.etapa} onChange={(e) => setCron(i, { etapa: e.target.value })} />
-                          <Input className="h-9!" placeholder="Descritivo da contratação" sugestoes={sugestoes.valores.atividadesCronograma} value={c.atividades} onChange={(e) => setCron(i, { atividades: e.target.value })} />
+                          <Input className="!h-9" type="date" value={c.data} onChange={(e) => setCron(i, { data: e.target.value })} />
+                          <Input className="!h-9" placeholder="08h às 18h" sugestoes={sugestoes.valores.horario} value={c.horario} onChange={(e) => setCron(i, { horario: e.target.value })} />
+                          <Input className="!h-9" placeholder="Montagem, Ensaio…" sugestoes={sugestoes.valores.etapaCronograma} value={c.etapa} onChange={(e) => setCron(i, { etapa: e.target.value })} />
+                          <Input className="!h-9" placeholder="Descritivo da contratação" sugestoes={sugestoes.valores.atividadesCronograma} value={c.atividades} onChange={(e) => setCron(i, { atividades: e.target.value })} />
                           <button
                             type="button"
                             className="text-ink-3 hover:text-danger px-2"
@@ -2201,7 +2444,7 @@ export function OsForm() {
                   );
                 })}
               </ListaArrastavel>
-              {os.cronograma.length === 0 && <p className="text-xs text-ink-3 px-1">Nenhuma etapa. Use “+ Etapa” para adicionar.</p>}
+              {os.cronograma.length === 0 && <p className="text-[12.5px] text-ink-3 px-1">Nenhuma etapa. Use “+ Etapa” para adicionar.</p>}
             </div>
             )}
           </LinhaOs>
@@ -2220,6 +2463,8 @@ export function OsForm() {
             titulo="Logística do Fornecedor"
             campos={CAMPOS_LOGISTICA}
             bloco={os.logistica}
+            naoSeAplica={!!os.logistica.naoSeAplica}
+            onNaoSeAplica={(v) => setOs((o) => (o ? { ...o, logistica: { ...o.logistica, naoSeAplica: v || undefined } } : o))}
             valorDe={(campo) => os.logistica[campo] ?? ""}
             sugestoes={sugestoes.valores}
             onBloco={(patch) => setOs((o) => (o ? { ...o, logistica: { ...o.logistica, ...patch } } : o))}
@@ -2230,6 +2475,8 @@ export function OsForm() {
             titulo="Infraestrutura"
             campos={CAMPOS_INFRAESTRUTURA}
             bloco={os.infraestrutura}
+            naoSeAplica={!!os.infraestrutura.naoSeAplica}
+            onNaoSeAplica={(v) => setOs((o) => (o ? { ...o, infraestrutura: { ...o.infraestrutura, naoSeAplica: v || undefined } } : o))}
             valorDe={(campo) => os.infraestrutura[campo] ?? ""}
             sugestoes={sugestoes.valores}
             onBloco={(patch) => setOs((o) => (o ? { ...o, infraestrutura: { ...o.infraestrutura, ...patch } } : o))}
@@ -2262,7 +2509,7 @@ export function OsForm() {
             <button
               type="button"
               onClick={adicionarGrupoExtra}
-              className="py-1.5 text-xs font-bold text-brand-forte hover:underline input-focus rounded-sm"
+              className="py-1.5 text-[12.5px] font-bold text-primary-dark hover:underline input-focus rounded"
             >
               + Novo grupo (além de Logística e Infraestrutura)
             </button>
@@ -2342,6 +2589,11 @@ export function OsForm() {
               <LinhaOs label="BV sobre o valor original" hint="(combinado item a item)">
                 <ValorDoAcerto campo="bvSobreOriginal" acerto={acerto} financeiro={os.financeiro} onFin={updFin} />
               </LinhaOs>
+              {/* O VALOR LÍQUIDO veio do antigo "Resumo dos Custos" (27/11/2026): os
+                  cálculos da OS ficam todos aqui. Só leitura — segue as duas linhas acima. */}
+              <LinhaOs label="Valor líquido" hint="(valor original menos o BV)">
+                <Auto v={brl(acerto.valorLiquido)} />
+              </LinhaOs>
               <LinhaOs label="Valor da NF" hint="(do bloco de emissão)">
                 <ValorDoAcerto campo="valorNf" acerto={acerto} financeiro={os.financeiro} onFin={updFin} />
               </LinhaOs>
@@ -2351,12 +2603,12 @@ export function OsForm() {
               <LinhaOs label="Encargos sobre o acréscimo" hint="(percentual × acréscimo)">
                 <div className="flex items-center gap-2 flex-wrap">
                   <NumberInput
-                    className="w-24!"
+                    className="!w-24"
                     value={acerto.encargosPercentual}
                     onValue={(v) => updFin({ encargosAcrescimoPercentual: v })}
                     aria-label="Percentual de encargos sobre o acréscimo"
                   />
-                  <span className="text-xs text-ink-3">%</span>
+                  <span className="text-[12.5px] text-ink-3">%</span>
                   <ValorDoAcerto campo="encargosSobreAcrescimo" acerto={acerto} financeiro={os.financeiro} onFin={updFin} />
                 </div>
               </LinhaOs>
@@ -2384,33 +2636,57 @@ export function OsForm() {
                 a OS (pode corrigir, se precisar) e manda ao Financeiro;
               · OS CORPORATIVA: segue com o Financeiro, como antes (e só quem vê
                 o financeiro o enxerga). */}
-        {haContrato && (contratoCultural || verFinanceiro) && (
+        {(haContrato || dispensaPendente) && (contratoCultural || verFinanceiro) && (
           <fieldset disabled={!mexeContrato} className="space-y-4 min-w-0 disabled:opacity-100">
           <CardOs
             secao="Dados para Contrato"
             area={contratoCultural ? "Produção" : "Financeiro"}
+            // "NÃO SE APLICA" (27/11/2026): o contrato caiu depois de a OS
+            // nascer. Só com a OS ainda na casa; salvando, a coluna Contrato
+            // dos itens desta OS vai a "Não se Aplica" na EC.
+            acaoSecao={
+              !osEmitida(os) ? (
+                <ChaveNaoSeAplica
+                  ativo={dispensaPendente}
+                  onChange={alternarDispensaContrato}
+                  title="Esta OS não terá contrato — ao salvar, os itens dela ficam “Não se Aplica” na coluna Contrato da EC"
+                />
+              ) : undefined
+            }
           >
+            {dispensaPendente ? (
+              <AvisoNaoSeAplica>
+                Não se aplica — ao salvar, {os.ecLinhaIds.length === 1 ? "o item desta OS fica" : `os ${os.ecLinhaIds.length} itens desta OS ficam`}{" "}
+                “Não se Aplica” na coluna Contrato da EC e este bloco sai da OS.
+              </AvisoNaoSeAplica>
+            ) : (
+            <>
 
-            {/* MODELO — Corporativo ou Cultural, os dois .docx que a Pólobh
-                mandou em 16/09/2026. A modalidade do projeto já responde isso
-                na quase totalidade dos casos, e é ela que vale enquanto
-                ninguém escolher: o seletor existe para o projeto corporativo
-                com um item incentivado, que é raro e existe. */}
-            <LinhaOs label="Modelo do Contrato">
-              {/* Trocar o modelo muda o caminho da OS (o Cultural passa pela
-                  Direção de Produção): só quem vê o financeiro ou valida o
-                  contrato escolhe (11/11/2026). */}
-              <Select
-                value={os.contrato.modelo ?? ""}
-                disabled={!(editaFinOs || podeValidarContrato)}
-                title={!(editaFinOs || podeValidarContrato) ? "O modelo segue a modalidade do projeto; só o Financeiro ou a Direção de Produção trocam." : undefined}
-                onChange={(e) => updCt({ modelo: (e.target.value || undefined) as ModeloContrato | undefined })}
-              >
-                <option value="">Pela modalidade do projeto — {modeloContrato}</option>
-                <option value="Corporativo">Corporativo</option>
-                <option value="Cultural">Cultural</option>
-              </Select>
+            {/* MODELO — Corporativo ou Cultural. Vem da modalidade do projeto
+                (Dados Gerais) e não se edita aqui (27/11/2026): para mudar o
+                modelo, muda-se a modalidade do projeto. */}
+            <LinhaOs label="Modelo do Contrato" hint="(da modalidade do projeto, nos Dados Gerais)">
+              <Auto v={modeloContrato} />
             </LinhaOs>
+            {/* AS EMISSÕES DO CONTRATO (27/11/2026): qual vale e quais foram
+                substituídas. Os arquivos antigos seguem na pasta do projeto. */}
+            {(os.contrato.emissoes?.length ?? 0) > 0 && (
+              <LinhaOs label="Contratos Emitidos" hint="(arquivos na pasta do projeto)">
+                <ul className="py-1.5 space-y-1 text-[12.5px]">
+                  {[...os.contrato.emissoes!].sort((a, b) => b.versao - a.versao).map((x) => {
+                    const vigente = x.versao === os.contrato.versaoEmitida;
+                    return (
+                      <li key={x.versao} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <Badge tom={vigente ? "success" : "arquivado"}>{vigente ? "Vigente" : "Substituído"}</Badge>
+                        <span className={cx("font-bold", vigente ? "text-ink" : "text-ink-3 line-through")}>Contrato ({numeroDaVersao(x.versao)})</span>
+                        <span className="text-ink-2">{dataBR(x.emitidoEm)}{x.emitidoPor ? ` · ${x.emitidoPor}` : ""}</span>
+                        <span className="basis-full text-[11.5px] text-ink-3 break-all">{x.arquivo}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </LinhaOs>
+            )}
 
             {/* PROJETO INCENTIVADO no próprio contrato (11/11/2026): os mesmos
                 três campos dos Dados Gerais, já preenchidos de lá. É daqui que
@@ -2449,12 +2725,12 @@ export function OsForm() {
               </>
             ) : (
               <LinhaOs label="Dados do Contratante">
-                <p className="py-2 text-xs text-ink-3">Selecione o contratante para carregar os dados fiscais.</p>
+                <p className="py-2 text-[12.5px] text-ink-3">Selecione o contratante para carregar os dados fiscais.</p>
               </LinhaOs>
             )}
             <LinhaOs label="Descritivo dos Serviços e/ou Produtos">
               {/* Objeto do contrato — montado com os dados de faturamento acima. */}
-              <p className="mb-2 text-sm text-ink bg-muted/40 border border-border-soft rounded-btn px-3 py-2.5">
+              <p className="mb-2 text-[13px] text-ink bg-[#FAFAFB] border border-border-soft rounded-btn px-3 py-2.5">
                 {textoObjetoContrato({ ...os.financeiro, ...incentivoDoContrato(os) }, osIncentivada(os))}
               </p>
               <Textarea value={os.contrato.descritivoServicos} onChange={(e) => updCt({ descritivoServicos: e.target.value })} placeholder="Padrão: vem do Descritivo NF — editável" />
@@ -2467,7 +2743,7 @@ export function OsForm() {
                 quantidade, valor total, desconto, total a pagar. O total é unitário
                 × quantidade; digitar o total direto recalcula o unitário. */}
             <LinhaOs label="Valor unitário">
-              <NumberInput
+              <CurrencyInput
                 value={os.contrato.valorUnitario}
                 onValue={(v) => {
                   const total = v * quantidadeCt;
@@ -2486,12 +2762,12 @@ export function OsForm() {
               />
             </LinhaOs>
             <LinhaOs label="Valor total">
-              <NumberInput
+              <CurrencyInput
                 value={os.contrato.valorTotal}
                 onValue={(v) => updCt({ valorUnitario: v / quantidadeCt, valorTotal: v, valorAPagar: v - os.contrato.descontoNegociado })}
               />
               {ctDessincronizado && (
-                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-warning">
+                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[12px] text-warning">
                   <span className="font-semibold">
                     Diferente do Faturamento ({brl(os.financeiro.valorTotal)}).
                   </span>
@@ -2501,16 +2777,21 @@ export function OsForm() {
                       const v = os.financeiro.valorTotal;
                       updCt({ valorUnitario: v / quantidadeCt, valorTotal: v, valorAPagar: v - os.contrato.descontoNegociado });
                     }}
-                    className="font-bold text-brand-forte hover:underline"
+                    className="font-bold text-primary-dark hover:underline"
                   >
                     Usar o valor do Faturamento
                   </button>
                 </div>
               )}
             </LinhaOs>
-            <LinhaOs label="Desconto Especial Negociado"><NumberInput value={os.contrato.descontoNegociado} onValue={(v) => updCt({ descontoNegociado: v, valorAPagar: os.contrato.valorTotal - v })} /></LinhaOs>
+            <LinhaOs label="Desconto Especial Negociado"><CurrencyInput value={os.contrato.descontoNegociado} onValue={(v) => updCt({ descontoNegociado: v, valorAPagar: os.contrato.valorTotal - v })} /></LinhaOs>
             <LinhaOs label="Valor Total a Pagar"><Auto v={brl(os.contrato.valorAPagar)} /></LinhaOs>
-            <LinhaOs label="Forma de Pagamento">
+            {/* A forma de pagamento do contrato é a do faturamento (27/11/2026); com
+                ela escolhida, este texto vira o PRAZO da cláusula. */}
+            {os.financeiro.meioPagamento && (
+              <LinhaOs label="Forma de Pagamento" hint="(a escolhida nos Dados Emissão Faturamento)"><Auto v={os.financeiro.meioPagamento} /></LinhaOs>
+            )}
+            <LinhaOs label={os.financeiro.meioPagamento ? "Prazo de Pagamento" : "Forma de Pagamento"} hint={os.financeiro.meioPagamento ? "(cláusula do contrato)" : undefined}>
               <Input value={os.contrato.formaPagamento ?? ""} sugestoes={sugestoes.valores.formaPagamento} onChange={(e) => updCt({ formaPagamento: e.target.value })} placeholder={FORMA_PAGAMENTO_PADRAO} />
             </LinhaOs>
             <LinhaOs label="Observações Gerais">
@@ -2519,7 +2800,19 @@ export function OsForm() {
             </LinhaOs>
             <LinhaOs label="Data do Contrato"><Input type="date" value={os.contrato.dataContrato} onChange={(e) => updCt({ dataContrato: e.target.value })} /></LinhaOs>
             {/* Sem o texto de ajuda "Iniciais de quem responde pelo contrato" (11/11/2026). */}
-            <LinhaOs label="Rubrica"><Input value={os.contrato.rubrica} sugestoes={sugestoes.valores.rubrica} onChange={(e) => updCt({ rubrica: e.target.value })} /></LinhaOs>
+            {/* RUBRICA em lista suspensa (27/11/2026), como as outras do formulário:
+                as rubricas já usadas pela casa, em ordem numérica/alfabética. O
+                campo é de texto — digita-se a rubrica nova direto, sem escolher
+                "outra" antes — e a lista filtra pelo que foi escrito. */}
+            <LinhaOs label="Rubrica">
+              <ListaComDigitacao
+                valor={os.contrato.rubrica}
+                opcoes={sugestoes.valores.rubrica}
+                onValor={(rubrica) => updCt({ rubrica })}
+                rotulo="Rubrica do contrato"
+                placeholder="Ex.: 52 - Custos de acessibilidade"
+              />
+            </LinhaOs>
 
             {/* AS SETE CLÁUSULAS. Nos dois modelos, cada uma traz à margem a
                 anotação "Manter este campo editável" — é o texto da casa, e ele
@@ -2530,7 +2823,7 @@ export function OsForm() {
                 abertura; o descritivo e os valores logo abaixo dela são montados
                 com os dados da OS, e é por isso que o rótulo diz isso. */}
             <SubSecao>Cláusulas do Contrato — modelo {modeloContrato}</SubSecao>
-            <p className="px-1 pb-2 text-2xs text-ink-3">
+            <p className="px-1 pb-2 text-[11.5px] text-ink-3">
               Para pôr um trecho em negrito no contrato, escreva-o entre dois asteriscos: **assim**. CONTRATANTE e CONTRATADO(A) já saem em negrito sozinhos.
             </p>
             {clausulas.map((c) => {
@@ -2545,7 +2838,7 @@ export function OsForm() {
                       <button
                         type="button"
                         onClick={() => updClausula(c.chave, c.padrao)}
-                        className="text-2xs font-bold text-ink-3 hover:text-brand-forte input-focus rounded-sm px-1"
+                        className="text-[10.5px] font-bold text-ink-3 hover:text-primary-dark input-focus rounded px-1"
                       >
                         Voltar ao texto do modelo
                       </button>
@@ -2573,67 +2866,14 @@ export function OsForm() {
             {/* TESTEMUNHAS FIXAS (11/11/2026): o Tiago e a Viviane assinam todos
                 os contratos, e os dados deles se editam em Configurações ›
                 Contratos — não há mais o que digitar em cada OS. */}
+            </>
+            )}
           </CardOs>
           </fieldset>
         )}
 
-        {/* RESUMO DOS CUSTOS em módulo próprio, depois da parte da produção
-            (22/10/2026). É preenchido pelo Financeiro (prazo de pagamento,
-            documento fiscal), então fica abaixo do botão que passa a OS a ele
-            e abre com a Produção e na fase dele. Quem vê não mudou: segue aberto a quem abre
-            a OS; só a tabela item a item é restrita ao financeiro. */}
-        <fieldset disabled={!mexeFinanceiro} className="min-w-0 border-0 p-0 m-0 disabled:opacity-100">
-        <CardOs secao="Resumo dos Custos" area="Financeiro" tambem="Produção">
-
-            {/* Sem o valor do item na EC (21/10/2026): aquele é o preço ao
-                cliente. O valor da OS é o que se paga ao fornecedor. */}
-            {/* Os totais saem da forma que cada item ADOTOU (29/09/2026): não são
-                digitáveis aqui, e alimentam o Faturamento e o Contrato. */}
-            <LinhaOs label="Valor Total Contratado" hint="(soma da forma adotada em cada item; sem forma escolhida, conta a Com BV e NF)"><Auto v={brl(resumo.contratado)} /></LinhaOs>
-            <LinhaOs label="Valor Total do BV" hint="(só dos itens com BV e NF)"><Auto v={brl(resumo.bvTotal)} /></LinhaOs>
-            <LinhaOs label="Valor Líquido" hint="(contratado menos o BV)"><Auto v={brl(resumo.liquido)} /></LinhaOs>
-
-            {/* O prazo é negociado pela Produção (linha "Prazo de pagamento" do Detalhamento da Contratação,
-                acima); aqui o Financeiro só o confere. */}
-            <LinhaOs label="Prazo de Pagamento" hint="(negociado pela Produção)">
-              <div className="py-1.5 text-sm text-ink space-y-0.5">
-                {os.orcamento.parcelas.length === 0 ? (
-                  <span className="text-ink-3">Sem parcelas informadas.</span>
-                ) : (
-                  os.orcamento.parcelas.map((pc, i) => (
-                    <div key={pc.id ?? i}>
-                      {i + 1}ª — {pc.descricao || "Parcela"}
-                      {pc.data ? ` · ${dataBR(pc.data)}` : " · sem data"}: <b>{brl(pc.valor)}</b>
-                    </div>
-                  ))
-                )}
-                {parcelasDivergem && (
-                  <p className="text-danger font-semibold">
-                    Não fecha com o {refParcelas.rotulo} ({brl(refParcelas.valor)}) — diferença de {brl(Math.abs(somaParcelas - refParcelas.valor))}.
-                  </p>
-                )}
-              </div>
-            </LinhaOs>
-
-            {docDaForma ? (
-              <LinhaOs label="Documento Fiscal" hint="(segue a forma de pagamento: com NF → Nota Fiscal, sem NF → Fatura)">
-                <Auto v={docDaForma} />
-              </LinhaOs>
-            ) : (
-              <LinhaOs label="Documento Fiscal" hint="(definido pela forma de pagamento; enquanto não há forma, escolha aqui)">
-                <Select value={os.orcamento.documentoFiscal} onChange={(e) => updOrc({ documentoFiscal: e.target.value as DocumentoFiscal })}>
-                  <option value="">Selecione…</option>
-                  {DOCS.map((d) => <option key={d}>{d}</option>)}
-                </Select>
-              </LinhaOs>
-            )}
-            {verValoresEc && (
-            <LinhaOs label="Definido item a item" hint="(o que sai no PDF e na planilha)">
-              <TabelaResumoCustos resumo={resumo} />
-            </LinhaOs>
-          )}
-        </CardOs>
-        </fieldset>
+        {/* O bloco "Resumo dos Custos" saiu da OS (27/11/2026): documento fiscal,
+            forma e prazo de pagamento foram para os Dados Emissão Faturamento. */}
 
         {/* OS BLOCOS DO FINANCEIRO abrem com a Produção (12/11/2026), na fase dele (e seguem abertos no
             back-office, que ainda corrige um código de serviço na hora de
@@ -2674,9 +2914,9 @@ export function OsForm() {
                 <LinhaOs label="Inscrição Municipal"><Auto v={dadosTomador.inscricaoMunicipal} /></LinhaOs>
                 {faltaCadastroTomador && (
                   <LinhaOs label="">
-                    <p className="py-2 text-xs font-semibold text-danger">
+                    <p className="py-2 text-[12.5px] font-semibold text-danger">
                       A empresa emissora da Pólobh ainda não está cadastrada — os dados da nota saem em branco.{" "}
-                      <Link to="/configuracoes?aba=empresas" className="underline text-brand-forte">
+                      <Link to="/configuracoes?aba=empresas" className="underline text-primary-dark">
                         Cadastrar em Configurações › Empresas do Grupo
                       </Link>
                     </p>
@@ -2685,7 +2925,7 @@ export function OsForm() {
               </>
             ) : (
               <LinhaOs label="Dados do Tomador">
-                <p className="py-2 text-xs text-ink-3">Selecione o tomador para carregar os dados fiscais.</p>
+                <p className="py-2 text-[12.5px] text-ink-3">Selecione o tomador para carregar os dados fiscais.</p>
               </LinhaOs>
             )}
             <LinhaOs label="Descritivo Nota Fiscal" hint="(auto do descritivo da EC)">
@@ -2706,33 +2946,47 @@ export function OsForm() {
             )}
             <LinhaOs
               label="CNAE"
-              hint={os.fornecedor.cnaes?.length ? `(${os.fornecedor.cnaes.length} do cartão CNPJ)` : "(consulte o CNPJ do fornecedor)"}
+              hint={
+                cnaesDoFornecedor.length
+                  ? `(${cnaesDoFornecedor.length} do cartão CNPJ do fornecedor)`
+                  : buscandoCnaes
+                    ? "(buscando as atividades do CNPJ…)"
+                    : "(sem atividades para este CNPJ/CPF — digite o CNAE)"
+              }
             >
               <CnaeDoFornecedor
                 valor={os.financeiro.cnae}
-                doCnpj={os.fornecedor.cnaes ?? []}
-                jaUsados={sugestoes.valores.cnae}
+                doCnpj={cnaesDoFornecedor}
                 onValor={(cnae) => updFin({ cnae })}
               />
             </LinhaOs>
-            <LinhaOs label="Valor total" hint={finDessincronizado ? undefined : "(espelha o valor negociado no Orçamento)"}>
-              <NumberInput value={os.financeiro.valorTotal} onValue={setValorTotalFinanceiro} />
+            <LinhaOs
+              label="Valor total"
+              hint={
+                finDessincronizado
+                  ? undefined
+                  : acrescimoNoFaturamento
+                    ? `(${brl(os.financeiro.valorTotal - valorContratadoRef)} acima do contratado — é o acréscimo dos Acertos Financeiros)`
+                    : "(espelha o valor contratado)"
+              }
+            >
+              <CurrencyInput value={os.financeiro.valorTotal} onValue={setValorTotalFinanceiro} />
               {finDessincronizado && (
-                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-warning">
+                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[12px] text-warning">
                   <span className="font-semibold">
-                    Diferente do Orçamento ({brl(os.orcamento.valorComBvNf)}).
+                    Menor que o valor contratado ({brl(valorContratadoRef)}).
                   </span>
                   <button
                     type="button"
-                    onClick={() => setValorTotalFinanceiro(os.orcamento.valorComBvNf)}
-                    className="font-bold text-brand-forte hover:underline"
+                    onClick={() => setValorTotalFinanceiro(valorContratadoRef)}
+                    className="font-bold text-primary-dark hover:underline"
                   >
-                    Usar o valor do Orçamento
+                    Usar o valor contratado
                   </button>
                 </div>
               )}
             </LinhaOs>
-            <LinhaOs label="Desconto Especial Negociado"><NumberInput value={os.financeiro.descontoNegociado} onValue={(v) => updFin({ descontoNegociado: v, valorAPagar: os.financeiro.valorTotal - v })} /></LinhaOs>
+            <LinhaOs label="Desconto Especial Negociado"><CurrencyInput value={os.financeiro.descontoNegociado} onValue={(v) => updFin({ descontoNegociado: v, valorAPagar: os.financeiro.valorTotal - v })} /></LinhaOs>
             {/* O bloco de emissão TERMINA aqui, no par valor + forma: o que
                 vem depois (BV, acerto) não é dado de nota — foi para "Acertos
                 Financeiros", grupo próprio no fim da tela.
@@ -2740,12 +2994,51 @@ export function OsForm() {
                 sempre; a do bloco de contrato é cláusula contratual, e só
                 existe quando há contrato. São dois campos de propósito. */}
             <LinhaOs label="Valor total a pagar"><Auto v={brl(os.financeiro.valorAPagar)} /></LinhaOs>
-            <LinhaOs label="Forma de Pagamento" hint="(como o fornecedor recebe — editável)">
+            {/* DOCUMENTO FISCAL, FORMA e PRAZO DE PAGAMENTO (27/11/2026) — vieram
+                do antigo "Resumo dos Custos". O documento segue a forma que cada
+                item adotou na contratação (decisão que vem da EC); sem forma
+                definida, escolhe-se aqui. */}
+            {docDaForma ? (
+              <LinhaOs label="Documento Fiscal" hint="(segue a forma adotada nos itens: com NF → Nota Fiscal, sem NF → Fatura)">
+                <Auto v={docDaForma} />
+              </LinhaOs>
+            ) : (
+              <LinhaOs label="Documento Fiscal" hint="(preenchido pela escolha feita nos itens; sem ela, escolha aqui)">
+                <Select value={os.orcamento.documentoFiscal} onChange={(e) => updOrc({ documentoFiscal: e.target.value as DocumentoFiscal })}>
+                  <option value="">Selecione…</option>
+                  {[...new Set([...DOCUMENTOS_DO_FATURAMENTO, os.orcamento.documentoFiscal].filter(Boolean))].map((d) => <option key={d}>{d}</option>)}
+                </Select>
+              </LinhaOs>
+            )}
+            <LinhaOs id={ID_FORMA_PAGAMENTO} label="Forma de Pagamento" obrigatorio hint="(por onde o fornecedor recebe)">
+              <Select value={meioPagamento} onChange={(e) => updFin({ meioPagamento: e.target.value as MeioPagamento | "" })}>
+                <option value="">Selecione…</option>
+                {MEIOS_PAGAMENTO.map((m) => <option key={m}>{m}</option>)}
+              </Select>
+            </LinhaOs>
+            {/* A conta do fornecedor só existe na tela quando é por ela que se paga. */}
+            {meioPagamento === "Dados bancários" && (
+              <>
+                <LinhaOs label="Tipo da Conta">
+                  <Select value={os.fornecedor.dadosBancarios.tipoConta} onChange={(e) => updB({ tipoConta: e.target.value as Fornecedor["dadosBancarios"]["tipoConta"] })}>
+                    <option value="">Selecione…</option>
+                    <option value="PF">PF</option>
+                    <option value="PJ">PJ</option>
+                  </Select>
+                </LinhaOs>
+                <LinhaOs label="Banco" hint={bancoDaOs ? `(dados da ${bancoDaOs}, usada antes por este fornecedor)` : "(escolha da lista ou digite o nome)"}>
+                  <Input value={os.fornecedor.dadosBancarios.banco} sugestoes={[...new Set([...bancos, ...sugestoes.valores.bancoFornecedor])]} onChange={(e) => updB({ banco: e.target.value })} />
+                </LinhaOs>
+                <LinhaOs label="Agência"><Input value={os.fornecedor.dadosBancarios.agencia} onChange={(e) => updB({ agencia: e.target.value })} /></LinhaOs>
+                <LinhaOs label="Conta Corrente"><Input value={os.fornecedor.dadosBancarios.conta} onChange={(e) => updB({ conta: e.target.value })} /></LinhaOs>
+                <LinhaOs label="Chave Pix"><Input value={os.fornecedor.dadosBancarios.chavePix} onChange={(e) => updB({ chavePix: e.target.value })} /></LinhaOs>
+              </>
+            )}
+            <LinhaOs label="Prazo de Pagamento" hint="(campo aberto)">
               <Input
-                value={os.financeiro.formaPagamento ?? ""}
-                sugestoes={sugestoes.valores.formaPagamento}
-                onChange={(e) => updFin({ formaPagamento: e.target.value })}
-                placeholder={FORMA_PAGAMENTO_PADRAO}
+                value={os.financeiro.prazoPagamento ?? prazoDePagamento(os)}
+                onChange={(e) => updFin({ prazoPagamento: e.target.value })}
+                placeholder="Ex.: 30 dias após a emissão da nota"
               />
             </LinhaOs>
 
@@ -2759,8 +3052,9 @@ export function OsForm() {
             <LinhaOs label="Código de Serviço" hint="(vai para os itens da EC)">
               <Input value={os.financeiro.codigoServico} sugestoes={sugestoes.valores.codigoServico} onChange={(e) => updFin({ codigoServico: e.target.value })} />
             </LinhaOs>
-            <LinhaOs label="Ordem de Compra" hint="(vai para os itens da EC)">
-              <Input value={os.financeiro.ordemCompra ?? ""} sugestoes={sugestoes.valores.pedidoCompra} onChange={(e) => updFin({ ordemCompra: e.target.value })} placeholder="Ex.: PC-2026-119" />
+            {/* Só leitura (27/11/2026): a ordem de compra é preenchida no item da EC. */}
+            <LinhaOs label="Ordem de Compra" hint="(preenchida no item da EC)">
+              <Auto v={os.financeiro.ordemCompra || "—"} />
             </LinhaOs>
 
             {/* RETENÇÕES FISCAIS (15/09/2026) — texto padrão da casa, em box de
@@ -2783,7 +3077,7 @@ export function OsForm() {
               ) : (
                 <>
                   <Textarea
-                    className="min-h-[86px] bg-warning-soft! border-warning/50!"
+                    className="min-h-[86px] !bg-warning-soft !border-warning/50"
                     value={os.financeiro.retencoes ?? RETENCOES_PADRAO}
                     onChange={(e) => updFin({ retencoes: e.target.value })}
                   />
@@ -2791,7 +3085,7 @@ export function OsForm() {
                     <button
                       type="button"
                       onClick={() => updFin({ retencoes: RETENCOES_PADRAO })}
-                      className="mt-1 text-xs font-bold text-brand-forte hover:underline"
+                      className="mt-1 text-[12px] font-bold text-primary-dark hover:underline"
                     >
                       Voltar ao texto padrão
                     </button>
@@ -2810,24 +3104,22 @@ export function OsForm() {
         </fieldset>
 
 
-        {/* OS BOTÕES QUE PASSAM O BASTÃO, no FIM do formulário (12/11/2026) —
-            secundários desde 24/11/2026: o primário é o mesmo comando no
-            cabeçalho, que gruda e está sempre à vista (um primário por tela). A
+        {/* OS BOTÕES QUE PASSAM O BASTÃO, no FIM do formulário (12/11/2026). A
             Produção preenche a OS inteira — inclusive os blocos do Financeiro,
             para quem os vê —, então o comando fica depois do último bloco. O
-            caminho não mudou: na OS cultural com contrato vai para a Direção de
+            caminho não mudou: na OS cultural vai para a Direção de
             Produção; nas demais, direto para a Coordenação Administrativo-
             Financeira. Fora dos fieldsets, que travam tudo em leitura. */}
         {podeEditar && fase === "producao" && os.id && !encerradaDoc && (
           <div className="flex justify-end">
-            <Button variant="secondary" icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
+            <Button icon={<IcSend width={15} height={15} />} disabled={busy} onClick={() => void enviarDaProducao()}>
               {validaContrato ? "Enviar OS para Revisão da Direção" : "Enviar OS para Revisão da Coordenação Administrativo-Financeira"}
             </Button>
           </div>
         )}
         {podeValidarContrato && fase === "direcao" && !encerradaDoc && (
           <div className="flex justify-end">
-            <Button variant="secondary" icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
+            <Button icon={<IcCheck width={15} height={15} />} disabled={busy} onClick={() => void validarContrato()}>
               Enviar OS para Revisão da Coordenação Administrativo-Financeira
             </Button>
           </div>
@@ -2840,7 +3132,6 @@ export function OsForm() {
         {editaFinOs && fase === "financeiro" && (
           <div className="flex justify-end">
             <Button
-              variant="secondary"
               icon={<IcSend width={15} height={15} />}
               disabled={busy}
               onClick={() => void avancarFase("backoffice", {
@@ -2859,6 +3150,8 @@ export function OsForm() {
       {previaContrato && (
         <ContratoPreview
           url={previaContrato.url}
+          bytes={previaContrato.preparo.bytes}
+          nomeArquivo={previaContrato.preparo.nome}
           titulo={previaContrato.preparo.contrato.tituloDocumento}
           versao={previaContrato.preparo.versao}
           jaEmitido={previaContrato.preparo.jaEmitido}
@@ -2954,7 +3247,12 @@ function ValorDoAcerto({
 }) {
   const gravar = (valor: number | undefined) => {
     const dig = { ...(financeiro.acertoDigitado ?? {}) };
-    if (valor === undefined) delete dig[campo];
+    // SÓ FICA GRAVADO O QUE DIFERE DO CÁLCULO (27/11/2026). O campo avisa o valor
+    // também ao SAIR dele, mesmo sem ninguém digitar: passar pelo campo (com o
+    // Tab ou um clique) gravava o número daquele momento como "digitado", e a
+    // linha deixava de acompanhar a conta — mudava a nota e o acréscimo, os
+    // encargos e a devolução ficavam parados no valor antigo.
+    if (valor === undefined || Math.round(valor * 100) === Math.round(acerto.automatico[campo] * 100)) delete dig[campo];
     else dig[campo] = valor;
     // O campo antigo do valor original (17/11/2026) passa a morar aqui.
     onFin(campo === "valorOriginal" ? { acertoDigitado: dig, valorOriginalServicos: undefined } : { acertoDigitado: dig });
@@ -2962,7 +3260,7 @@ function ValorDoAcerto({
   return (
     <div className="flex items-center gap-2 flex-wrap">
       <CurrencyInput
-        className={cx("w-44!", destaque && "font-bold")}
+        className={cx("!w-44", destaque && "font-display font-bold")}
         value={acerto[campo]}
         onValue={(v) => gravar(v)}
         aria-label={campo}
@@ -2971,7 +3269,7 @@ function ValorDoAcerto({
         <button
           type="button"
           onClick={() => gravar(undefined)}
-          className="text-2xs font-bold text-ink-3 hover:text-brand-forte input-focus rounded-sm px-1"
+          className="text-[11.5px] font-bold text-ink-3 hover:text-primary-dark input-focus rounded px-1"
         >
           Voltar ao automático ({brl(acerto.automatico[campo])})
         </button>
@@ -3049,22 +3347,22 @@ function EtiquetaArea({ area, tambem, sufixo, alinhada = false }: { area: AreaOs
   // desencontrados. Em tela estreita volta a quebrar linha, como sempre.
   return (
     <span className={cx("inline-flex items-center gap-1.5 flex-wrap", alinhada && "md:flex-nowrap md:gap-0")}>
-      <span className={cx(alinhada && "md:w-68 md:shrink-0")}>
+      <span className={cx(alinhada && "md:w-[17rem] md:shrink-0")}>
         <span
           title={`Bloco preenchido por: ${rotuloArea}`}
-          className={cx("inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-semibold whitespace-nowrap", COR_AREA[area])}
+          className={cx("inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.04em] whitespace-nowrap", COR_AREA[area])}
         >
           Preenche: {rotuloArea}{sufixo ? ` ${sufixo}` : ""}
         </span>
       </span>
       {situacao && (
-        <span className={cx(alinhada && "md:w-74 md:shrink-0")}>
+        <span className={cx(alinhada && "md:w-[18.5rem] md:shrink-0")}>
           {situacao.vez ? (
-            <span className="inline-flex items-center rounded-full bg-navy text-navy-foreground px-2 py-0.5 text-2xs font-semibold whitespace-nowrap">
+            <span className="inline-flex items-center rounded-full bg-ink text-white px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.04em] whitespace-nowrap">
               É a vez deste bloco
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 text-2xs font-bold text-ink-2 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-2 whitespace-nowrap">
               <IcCadeado width={12} height={12} /> {situacao.aviso}
             </span>
           )}
@@ -3097,11 +3395,12 @@ function CardOs({
 }) {
   // A OS abre só com os títulos dos blocos (28/10/2026); a seta abre cada um.
   const { recolhida, alternar } = useSecaoRecolhivel(idSecao(secao), { fechadoDeInicio: true });
+  // PELO TAB (27/11/2026): chegar ao título do bloco abre o bloco; sair dele o recolhe de novo.
+  const { aoFocarCabecalho, aoSairDoBloco } = useAbreNoTab(!recolhida, alternar);
   const fase = useContext(FaseDaOsCtx);
   const destaque = area && fase && vezDoBloco(area, fase).vez ? DESTAQUE_AREA[area] : null;
   return (
-    // Dentro do painel da aba: fio de borda, sem sombra (o painel já é a superfície).
-    <div className={cx("bg-card border border-border rounded-card overflow-hidden [&_input:not([type=checkbox]):not([type=radio])]:h-8! [&_select]:h-8! [&_input]:py-0! [&_select]:py-0!", className, destaque?.borda)}>
+    <div onBlur={aoSairDoBloco} className={cx("bg-surface border border-border rounded-card shadow-card overflow-clip [&_input:not([type=checkbox]):not([type=radio])]:!h-8 [&_select]:!h-8 [&_input]:!py-0 [&_select]:!py-0", className, destaque?.borda)}>
       <div className={cx(destaque ? destaque.faixa : "bg-[#C0C0C0]", "px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1")}>
         {/* NÃO é um <button> (28/10/2026): os blocos de outra área ficam dentro
             de um `fieldset disabled` (leitura), que desliga todo botão lá
@@ -3111,6 +3410,7 @@ function CardOs({
           role="button"
           tabIndex={0}
           onClick={alternar}
+          onFocus={aoFocarCabecalho}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
@@ -3123,12 +3423,12 @@ function CardOs({
           <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-white/70 text-ink shrink-0" title={recolhida ? "Abrir o bloco" : "Fechar o bloco"}>
             <Chevron aberta={!recolhida} />
           </span>
-          <h3 className="font-bold text-xs uppercase tracking-wider text-ink">{secao}</h3>
+          <h3 className="font-display font-bold text-[12.5px] uppercase tracking-[0.05em] text-ink">{secao}</h3>
         </div>
         {area && <EtiquetaArea area={area} tambem={tambem} alinhada />}
         {/* Coluna fixa mesmo sem ação (ou com o bloco fechado): é ela que mantém
             as etiquetas de todos os blocos na mesma vertical. */}
-        <div className="shrink-0 md:w-40 flex justify-end">{acaoSecao && !(acaoSoAberto && recolhida) ? acaoSecao : null}</div>
+        <div className="shrink-0 md:w-[10rem] flex justify-end">{acaoSecao && !(acaoSoAberto && recolhida) ? acaoSecao : null}</div>
       </div>
       {/* Fechado, o conteúdo só fica OCULTO (e não fora da tela): assim o
           "ir até a pendência" acha o campo e abre o bloco antes de rolar. */}
@@ -3140,7 +3440,7 @@ function CardOs({
 /** Sub-cabeçalho — cinza claro das barras de grupo da planilha (COR.groupGray). */
 function SubSecao({ children }: { children: ReactNode }) {
   return (
-    <div className="bg-[#D9D9D9] border-y border-border px-4 py-2 text-center font-bold text-2xs uppercase tracking-[0.04em] text-ink">
+    <div className="bg-[#D9D9D9] border-y border-border px-4 py-2 text-center font-bold text-[11.5px] uppercase tracking-[0.04em] text-ink">
       {children}
     </div>
   );
@@ -3168,8 +3468,8 @@ function LinhaOs({
     <div id={id} className="grid md:grid-cols-[240px_minmax(0,1fr)] gap-x-4 items-start px-4 py-0 border-b border-border-soft last:border-b-0">
       <div className="md:py-1 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <span className="block text-2xs font-bold uppercase tracking-[0.03em] text-ink-2">{label}{obrigatorio && <MarcaObrigatorio title="Obrigatório para emitir a OS" />}</span>
-          {hint && <span className="block text-2xs font-semibold text-ink-3">{hint}</span>}
+          <span className="block text-[11.5px] font-extrabold uppercase tracking-[0.03em] text-ink-2">{label}{obrigatorio && <MarcaObrigatorio title="Obrigatório para emitir a OS" />}</span>
+          {hint && <span className="block text-[10.5px] font-semibold text-ink-3">{hint}</span>}
         </div>
         {acao && <div className="shrink-0 md:hidden">{acao}</div>}
       </div>
@@ -3286,7 +3586,7 @@ function TomadorAvulsoCampos({
         }
       >
         <Input value={atual.cnpjCpf} inputMode="numeric" placeholder="00.000.000/0000-00" onChange={(e) => mudar({ cnpjCpf: maskCpfCnpjInput(e.target.value) })} />
-        {aviso && <p className="mt-1 text-xs text-info">{aviso}</p>}
+        {aviso && <p className="mt-1 text-[12px] text-info">{aviso}</p>}
       </LinhaOs>
       <LinhaOs label="Razão Social">
         <Input formato="titulo-empresa" value={atual.razaoSocial} onChange={(e) => mudar({ razaoSocial: e.target.value })} />
@@ -3336,8 +3636,13 @@ function BlocoDeItens<C extends string>({
   onTitulo,
   onExcluir,
   ancoraDom,
+  naoSeAplica,
+  onNaoSeAplica,
 }: {
   titulo: string;
+  /** O bloco inteiro não se aplica a esta OS (Logística e Infraestrutura). */
+  naoSeAplica?: boolean;
+  onNaoSeAplica?: (v: boolean) => void;
   tituloEditavel?: boolean;
   campos: readonly { campo: C; rotulo: string }[];
   bloco: { naoAplicaveis?: readonly C[]; extras?: ItemExtraOs[]; ordem?: string[] } | undefined;
@@ -3393,10 +3698,19 @@ function BlocoDeItens<C extends string>({
     <LinhaOs
       id={ancoraDom}
       label={titulo}
-      hint={naoAplicaveisVisiveis ? `(${naoAplicaveisVisiveis} fora do documento)` : undefined}
+      hint={naoSeAplica ? "(fora do documento)" : naoAplicaveisVisiveis ? `(${naoAplicaveisVisiveis} fora do documento)` : undefined}
       acao={
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={adicionarItem}>+ Item</Button>
+          {/* O bloco inteiro pode não se aplicar (27/11/2026), como o cronograma:
+              uma chave só, em vez de marcar item por item. */}
+          {onNaoSeAplica && (
+            <ChaveNaoSeAplica
+              ativo={!!naoSeAplica}
+              onChange={onNaoSeAplica}
+              title={`${titulo} não se aplica a esta OS — o bloco some do documento`}
+            />
+          )}
+          {!naoSeAplica && <Button variant="secondary" size="sm" onClick={adicionarItem}>+ Item</Button>}
           {onExcluir && (
             <button
               type="button"
@@ -3411,9 +3725,13 @@ function BlocoDeItens<C extends string>({
         </div>
       }
     >
+      {naoSeAplica ? (
+        <AvisoNaoSeAplica>Não se aplica — {titulo.toLocaleLowerCase("pt-BR")} não sai nesta OS.</AvisoNaoSeAplica>
+      ) : (
+      <>
       {tituloEditavel && onTitulo && (
         <Input
-          className="h-9! mb-2 font-bold"
+          className="!h-9 mb-2 font-bold"
           formato="grupo"
           value={titulo}
           onChange={(e) => onTitulo(e.target.value)}
@@ -3437,7 +3755,7 @@ function BlocoDeItens<C extends string>({
                   criado aqui é justamente o que quem cria precisa escrever. */}
               {item.extra ? (
                 <Input
-                  className="h-9! text-xs!"
+                  className="!h-9 !text-[12.5px]"
                   formato="item"
                   value={extraDoItem?.rotulo ?? ""}
                   onChange={(e) => onBloco({ extras: extras.map((x) => (x.id === item.chave ? { ...x, rotulo: e.target.value } : x)) })}
@@ -3445,7 +3763,7 @@ function BlocoDeItens<C extends string>({
                   aria-label="Nome do item"
                 />
               ) : (
-                <span className="text-2xs font-bold uppercase tracking-[0.03em] text-ink-2 truncate" title={item.rotulo}>
+                <span className="text-[11.5px] font-extrabold uppercase tracking-[0.03em] text-ink-2 truncate" title={item.rotulo}>
                   {item.rotulo}
                 </span>
               )}
@@ -3453,7 +3771,7 @@ function BlocoDeItens<C extends string>({
                 <AvisoNaoSeAplica compacto>Não se aplica</AvisoNaoSeAplica>
               ) : (
                 <Input
-                  className="h-9!"
+                  className="!h-9"
                   sugestoes={sugestoes[item.chave] ?? []}
                   value={item.valor}
                   onChange={(e) => escrever(item.chave as C, item.extra, e.target.value)}
@@ -3482,9 +3800,11 @@ function BlocoDeItens<C extends string>({
           );
         })}
         {itens.length === 0 && (
-          <p className="text-xs text-ink-3 px-1">Nenhum item. Use “+ Item” para acrescentar.</p>
+          <p className="text-[12.5px] text-ink-3 px-1">Nenhum item. Use “+ Item” para acrescentar.</p>
         )}
       </div>
+      </>
+      )}
     </LinhaOs>
   );
 }
@@ -3531,9 +3851,9 @@ function ItemContratacao({
   return (
     <div className="rounded-card border border-border-soft bg-surface p-3">
       <div className="mb-2">
-        <span className="text-sm font-bold text-ink">{nome}</span>
-        <span className="text-2xs text-ink-3"> · {grupo}</span>
-        {descricao && <div className="text-xs text-ink-2">{descricao}</div>}
+        <span className="text-[13px] font-bold text-ink">{nome}</span>
+        <span className="text-[11.5px] text-ink-3"> · {grupo}</span>
+        {descricao && <div className="text-[12px] text-ink-2">{descricao}</div>}
       </div>
 
       <div className="grid sm:grid-cols-3 gap-2">
@@ -3547,7 +3867,7 @@ function ItemContratacao({
               key={chave}
               className={cx(
                 "block rounded-btn border-[1.5px] px-2 py-1.5",
-                escolhida ? "border-active-border bg-primary-soft/40" : "border-border-soft bg-muted/40",
+                escolhida ? "border-active-border bg-primary-soft/40" : "border-border-soft bg-[#FCFCFD]",
                 temValor && podeEscolher ? "cursor-pointer" : "cursor-default"
               )}
             >
@@ -3558,21 +3878,21 @@ function ItemContratacao({
                   checked={escolhida}
                   disabled={!podeEscolher || !temValor}
                   onChange={() => onUpd({ forma: chave })}
-                  className="mt-0.5 h-3.5 w-3.5 accent-primary shrink-0"
+                  className="mt-0.5 h-3.5 w-3.5 accent-[#F2820D] shrink-0"
                 />
-                <span className="text-2xs font-bold leading-tight text-ink-2">{longo}</span>
+                <span className="text-[11px] font-bold leading-tight text-ink-2">{longo}</span>
               </span>
-              <span className={cx("mt-1 block text-sm font-bold", temValor ? "text-ink" : "text-ink-3")}>
+              <span className={cx("mt-1 block text-[13px] font-display font-bold", temValor ? "text-ink" : "text-ink-3")}>
                 {opcao.naoSeAplica ? "Não se aplica" : brl(opcao.valor)}
               </span>
               {chave === "comBvNf" && temValor && (
-                <span className="block text-2xs font-semibold text-ink-3">
+                <span className="block text-[11px] font-semibold text-ink-3">
                   BV {item.bv.modo === "percentual" ? `${item.bv.valor}%` : brl(item.bv.valor)}
                   {escolhida && ` · ${brl(bv.valor)}`}
                 </span>
               )}
               {justificativa && (
-                <span className="mt-1 block text-2xs text-ink-2 whitespace-pre-wrap">
+                <span className="mt-1 block text-[11.5px] text-ink-2 whitespace-pre-wrap">
                   <span className="font-bold text-ink-3">Justificativa do BV: </span>
                   {justificativa}
                 </span>
@@ -3582,78 +3902,170 @@ function ItemContratacao({
         })}
       </div>
       {!adotada && (
-        <p className="mt-1.5 text-2xs font-bold text-warning">Escolha a forma de pagamento deste item.</p>
+        <p className="mt-1.5 text-[11.5px] font-bold text-warning">Escolha a forma de pagamento deste item.</p>
       )}
     </div>
   );
 }
 
+
 /**
- * Resumo dos Custos — o que a contratação decidiu, item a item.
+ * CAIXA COMBINADA (27/11/2026): um campo em que se DIGITA direto e que também
+ * abre a lista das opções — as já usadas pela casa, em ordem de leitura.
  *
- * Só entram as colunas que têm algum valor: é esta tabela que vai ao fornecedor
- * (documento e planilha), e uma coluna inteira zerada não é informação, é ruído
- * numa tabela que ele confere linha a linha (ver `resumoContratacao`).
+ * A primeira versão era uma lista fechada com "Outra (digitar)…" no fim: para
+ * escrever uma rubrica nova era preciso escolher essa opção antes. Agora o
+ * campo é sempre de texto; a lista é ajuda, não porta de entrada:
+ *   · digitar filtra as opções que contêm o que foi escrito;
+ *   · a seta do campo (ou seta para baixo no teclado) abre a lista inteira;
+ *   · setas andam, Enter escolhe, Esc fecha; clicar fora também.
+ *
+ * A ordem: número na frente ordena por grandeza ("9 - …" antes de "52 - …"), e
+ * o resto por ordem alfabética, sem olhar acento ou caixa.
  */
-function TabelaResumoCustos({ resumo }: { resumo: ResumoContratacao }) {
-  if (!resumo.linhas.length) {
-    return <p className="py-2 text-xs text-ink-3">Esta OS não está ligada a itens da EC.</p>;
-  }
-  const colunas = COLUNAS_CONTRATACAO.filter((c) => resumo.colunas[c.chave]);
-  if (!colunas.length) {
-    return (
-      <p className="py-2 text-xs text-ink-3">
-        Nenhum valor definido ainda — preencha as formas de cobrança em <b>Detalhamento da Contratação</b>.
-      </p>
-    );
-  }
-  const celula = (v: number | null) =>
-    v === null ? <i className="text-ink-3 font-normal">Não se aplica</i> : brl(v);
+function ListaComDigitacao({
+  valor,
+  opcoes,
+  onValor,
+  rotulo,
+  placeholder,
+}: {
+  valor: string;
+  opcoes: string[];
+  onValor: (v: string) => void;
+  rotulo: string;
+  placeholder?: string;
+}) {
+  const [aberta, setAberta] = useState(false);
+  /** Só filtra depois de a pessoa digitar: abrir pela seta mostra a lista inteira. */
+  const [filtrando, setFiltrando] = useState(false);
+  const [ativa, setAtiva] = useState(-1);
+  const raiz = useRef<HTMLDivElement>(null);
+  const idLista = useId();
+
+  const ordenadas = useMemo(() => {
+    const limpas = [...new Set(opcoes.map((o) => (o ?? "").trim()).filter(Boolean))];
+    return limpas.sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true, sensitivity: "base" }));
+  }, [opcoes]);
+  const semAcento = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");
+  const visiveis = useMemo(() => {
+    const termo = semAcento(valor.trim());
+    return filtrando && termo ? ordenadas.filter((o) => semAcento(o).includes(termo)) : ordenadas;
+    // `semAcento` é pura; não entra nas dependências.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordenadas, valor, filtrando]);
+
+  useEffect(() => {
+    if (!aberta) return;
+    const fora = (e: MouseEvent) => {
+      if (raiz.current && !raiz.current.contains(e.target as Node)) setAberta(false);
+    };
+    document.addEventListener("mousedown", fora);
+    return () => document.removeEventListener("mousedown", fora);
+  }, [aberta]);
+  // A opção destacada acompanha a rolagem da lista.
+  useEffect(() => {
+    if (aberta && ativa >= 0) raiz.current?.querySelector(`[data-indice="${ativa}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [aberta, ativa]);
+
+  const abrir = (comFiltro: boolean) => {
+    setFiltrando(comFiltro);
+    setAtiva(comFiltro ? -1 : Math.max(ordenadas.indexOf(valor.trim()), -1));
+    setAberta(true);
+  };
+  const escolher = (opcao: string) => {
+    onValor(opcao);
+    setAberta(false);
+  };
 
   return (
-    <div className="py-1.5 overflow-x-auto">
-      <table className="w-full text-xs border-collapse">
-        <thead>
-          <tr className="text-xs font-semibold text-muted-foreground">
-            <th className="text-left font-semibold pb-1.5 pr-2">Item</th>
-            {colunas.map((c) => (
-              <th key={c.chave} className="text-right font-semibold pb-1.5 px-2 whitespace-nowrap">{c.curto}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {resumo.linhas.map((l) => (
-            <tr key={l.ecLinhaId} className="border-t border-border-soft">
-              <td className="py-1.5 pr-2 font-semibold text-ink">{l.item}</td>
-              {colunas.map((c) => (
-                <td key={c.chave} className="py-1.5 px-2 text-right text-ink">{celula(l[c.chave])}</td>
-              ))}
-            </tr>
+    <div
+      ref={raiz}
+      className="relative"
+      // Saiu do campo pelo Tab: a lista fecha.
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAberta(false);
+      }}
+    >
+      <Input
+        className="!pr-9"
+        value={valor}
+        placeholder={placeholder}
+        role="combobox"
+        aria-label={rotulo}
+        aria-expanded={aberta}
+        aria-controls={idLista}
+        aria-autocomplete="list"
+        autoComplete="off"
+        onChange={(e) => {
+          onValor(e.target.value);
+          abrir(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!aberta) return abrir(false);
+            if (!visiveis.length) return;
+            const passo = e.key === "ArrowDown" ? 1 : -1;
+            setAtiva((i) => (i + passo + visiveis.length) % visiveis.length);
+          } else if (e.key === "Enter" && aberta && ativa >= 0 && visiveis[ativa]) {
+            e.preventDefault();
+            escolher(visiveis[ativa]);
+          } else if (e.key === "Escape" && aberta) {
+            e.preventDefault();
+            setAberta(false);
+          }
+        }}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`Abrir a lista: ${rotulo}`}
+        onClick={() => (aberta ? setAberta(false) : abrir(false))}
+        className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-ink-3 hover:text-ink"
+      >
+        <IcSetaLista aberta={aberta} />
+      </button>
+      {aberta && visiveis.length > 0 && (
+        <ul
+          id={idLista}
+          role="listbox"
+          aria-label={rotulo}
+          className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-auto rounded-card border border-border bg-surface py-1 shadow-modal"
+        >
+          {visiveis.map((o, i) => (
+            <li
+              key={o}
+              role="option"
+              aria-selected={o === valor.trim()}
+              data-indice={i}
+              // mousedown, e não click: o campo não perde o foco antes da escolha.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                escolher(o);
+              }}
+              onMouseEnter={() => setAtiva(i)}
+              className={cx(
+                "cursor-pointer px-3 py-2 text-[13px]",
+                i === ativa ? "bg-primary-soft text-ink" : "text-ink",
+                o === valor.trim() && "font-bold"
+              )}
+            >
+              {o}
+            </li>
           ))}
-        </tbody>
-        <tfoot>
-          <tr className="border-t-2 border-border font-bold text-ink">
-            <td className="py-1.5 pr-2">Total por forma de cobrança</td>
-            {colunas.map((c) => (
-              <td key={c.chave} className="py-1.5 px-2 text-right">{brl(resumo.totais[c.chave])}</td>
-            ))}
-          </tr>
-        </tfoot>
-      </table>
-      {/* O que gera nota e o que não gera, separados: são bases diferentes, e
-          somá-las daria um total que não existe em lugar nenhum. */}
-      <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs border-t border-border-soft pt-2">
-        <span className="text-ink-2">
-          Total a faturar <span className="text-ink-3">(com nota fiscal)</span>:{" "}
-          <b className="text-ink">{brl(resumo.totalComNota)}</b>
-        </span>
-        {resumo.totalSemNota > 0 && (
-          <span className="text-ink-2">
-            Sem nota fiscal: <b className="text-ink">{brl(resumo.totalSemNota)}</b>
-          </span>
-        )}
-      </div>
+        </ul>
+      )}
     </div>
+  );
+}
+
+/** A seta da caixa combinada — a mesma das listas do formulário. */
+function IcSetaLista({ aberta }: { aberta: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={cx("transition-transform", aberta && "rotate-180")}>
+      <path d="M6 9l6 6 6-6" />
+    </svg>
   );
 }
 
@@ -3669,17 +4081,16 @@ function TabelaResumoCustos({ resumo }: { resumo: ResumoContratacao }) {
  * Com o cartão CNPJ consultado, isto vira uma lista fechada das atividades
  * daquele CNPJ (a principal primeiro, como a Receita devolve), com escape para
  * digitar — o cartão pode estar desatualizado, e o financeiro precisa poder
- * corrigir. Sem consulta feita, volta a ser texto livre com a memória da casa.
+ * corrigir. Sem atividade nenhuma para o CNPJ (ou com CPF), é texto livre —
+ * sem a "memória da casa": o CNAE de outra empresa não é opção (27/11/2026).
  */
 function CnaeDoFornecedor({
   valor,
   doCnpj,
-  jaUsados,
   onValor,
 }: {
   valor: string;
   doCnpj: string[];
-  jaUsados: string[];
   onValor: (v: string) => void;
 }) {
   const [digitando, setDigitando] = useState(false);
@@ -3692,14 +4103,15 @@ function CnaeDoFornecedor({
   if (!doCnpj.length || digitando) {
     return (
       <>
+        {/* Sem sugestões (27/11/2026): os CNAEs usados em outras OS são de OUTRAS
+            empresas, e oferecê-los aqui levava à nota a atividade errada. */}
         <Input
           value={valor}
-          sugestoes={jaUsados}
           onChange={(e) => onValor(e.target.value)}
           placeholder="Ex.: 9001-9/06 - Atividades de sonorização e de iluminação"
         />
         {doCnpj.length > 0 && (
-          <button type="button" onClick={() => setDigitando(false)} className="mt-1.5 text-xs font-bold text-brand-forte hover:underline">
+          <button type="button" onClick={() => setDigitando(false)} className="mt-1.5 text-[12px] font-bold text-primary-dark hover:underline">
             Voltar às atividades do CNPJ
           </button>
         )}
@@ -3734,10 +4146,10 @@ function AvisoIncentivo({ faltando, link }: { faltando: string[]; link: string }
   if (!faltando.length) return null;
   return (
     <LinhaOs label="">
-      <p className="py-2 text-xs font-semibold text-danger">
+      <p className="py-2 text-[12.5px] font-semibold text-danger">
         Falta preencher nos Dados Gerais do projeto: {faltando.join(", ")}.{" "}
         {link && (
-          <Link to={link} className="underline text-brand-forte">
+          <Link to={link} className="underline text-primary-dark">
             Abrir Dados Gerais
           </Link>
         )}
@@ -3749,7 +4161,7 @@ function AvisoIncentivo({ faltando, link }: { faltando: string[]; link: string }
 /** Valor automático (vem do Projeto/EC) — somente leitura. */
 function Auto({ v }: { v: string | number | null | undefined }) {
   const txt = v === null || v === undefined || v === "" ? "—" : String(v);
-  return <div className="text-sm text-ink font-semibold py-0.5 whitespace-pre-wrap leading-snug">{txt}</div>;
+  return <div className="text-[13px] text-ink font-semibold py-0.5 whitespace-pre-wrap leading-snug">{txt}</div>;
 }
 
 

@@ -1,30 +1,28 @@
-// LOGS — helper das Edge Functions (padrão LSPRO, 24/11/2026).
+// Padrão de Logs — helper das Edge Functions. Copie para `supabase/functions/_shared/log.ts`.
 //
 // Grava em `log_evento` com a service role, origem 'edge' (ou 'rotina'), IP e user-agent lidos da
 // requisição. Regras: nunca levanta erro (log não derruba a função), nunca grava senha/token/
 // documento (as chaves proibidas saem do `detalhe` pelo nome, por CONTÉM; a mensagem tem CPF e
-// valor de chave duplicada mascarados) e corta tudo no tamanho do banco. As ações de Edge
-// (erro_edge, erro_rotina…) entram por aqui, com a service role — a RPC `registrar_log` da sessão
-// só aceita as seis ações do app.
-// As funções puras ficam exportadas para o teste do app (o vitest importa este arquivo direto:
-// src/lib/logs/logsEdge.test.ts).
+// valor de chave duplicada mascarados) e corta tudo no tamanho do banco. As ações de banco e de
+// Edge (usuario_criado, senha_definida, erro_edge…) entram por aqui, com a service role — a RPC
+// `registrar_log` da sessão só aceita as seis ações do app.
+// As funções puras ficam exportadas para o teste do app (vitest importa este arquivo direto).
 //
 // ATENÇÃO: neste arquivo, como em todo `supabase/functions`, não escreva escape unicode (barra
-// invertida seguida de u), nem em comentário: a publicação por MCP reescreve o escape e quebra a
-// regex. Use classes como /\p{Cc}/gu.
+// invertida + u), nem em comentário: a publicação por MCP reescreve o escape e quebra a regex.
+// Use classes como /\p{Cc}/gu.
 //
-// Uso nas funções do app: `comRegistroDeErros` (no fim do arquivo) embrulha o handler do
-// `Deno.serve` — mudança de duas linhas por função, sem mexer no que ela faz.
+// Exemplo de uso: no fim do arquivo.
 
-// As MESMAS listas de `private.sanear_detalhe_no` (migration 20261124120000_logs_padrao.sql). O
-// teste compara as duas: acrescentou um nome aqui, acrescente lá.
+// As MESMAS listas de `private.sanear_detalhe_no` (migração 20261126100100). Não tire nenhum dos de
+// credencial. Pólobh: dados bancários do fornecedor também nunca entram.
 // Por CONTÉM, sem caixa (`senhaNova`, `x_token`, `cpfDoCliente`)...
 export const CHAVES_CONTEM: readonly string[] = [
   "senha", "password", "token", "secret", "authorization", "cookie", "cpf", "salario", "apikey", "api_key",
-  "cnpj", "documento",
+  "dadosbancarios", "dados_bancarios",
 ];
 // ...e as curtas demais para "contém" (pegariam palavra comum): só o nome inteiro.
-export const CHAVES_EXATAS: readonly string[] = ["passwd", "rg", "pis", "ctps", "conta", "agencia", "pix", "banco", "chave_pix", "chavepix"];
+export const CHAVES_EXATAS: readonly string[] = ["passwd", "rg", "pis", "ctps", "conta", "agencia", "pix"];
 export const CHAVES_PROIBIDAS: readonly string[] = [...CHAVES_CONTEM, ...CHAVES_EXATAS];
 
 export function chaveProibida(chave: string): boolean {
@@ -35,28 +33,21 @@ export function chaveProibida(chave: string): boolean {
 const LIMITE_DETALHE_BYTES = 4096;
 const NIVEIS_MAX = 5;
 
-/**
- * Corta no tamanho (antes, para texto enorme não custar CPU) e troca por espaço os caracteres de
- * controle e os invisíveis de formatação (bidi, largura zero), que inverteriam ou esconderiam
- * texto na tela. Não-texto vira "".
- */
+/** Tira caracteres de controle (viram espaço) e corta no tamanho. Não-texto vira "". */
 export function cortar(valor: unknown, max: number): string {
   if (typeof valor !== "string") return "";
-  return valor.slice(0, max).replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, max);
+  return valor.replace(/\p{Cc}/gu, " ").slice(0, max);
 }
 
 /**
- * Mensagem de erro costuma carregar dado pessoal: CNPJ (14 dígitos) e CPF (11), com ou sem
- * pontuação, viram `***`; o `Key (coluna)=(valor)` do Postgres perde o valor (também com índice de
- * expressão, `Key (lower(email))=(…)`); e-mail vira `***`. A mesma regra mora no banco
- * (`private.mascarar_mensagem`).
+ * Mensagem de erro costuma carregar dado pessoal: sequência de 11 dígitos (CPF, com ou sem
+ * pontuação) vira `***` e o `Key (coluna)=(valor)` do Postgres perde o valor. A mesma regra mora
+ * no banco (`private.mascarar_mensagem`).
  */
 export function mascararMensagem(texto: string): string {
   return texto
-    .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, "***")
     .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "***")
-    .replace(/Key \((.*)\)=\((.*)\)/g, "Key ($1)=(***)")
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "***");
+    .replace(/Key \(([^)]*)\)=\(([^)]*)\)/g, "Key ($1)=(***)");
 }
 
 /** Caminho da rota sem query string nem fragmento. */
@@ -71,10 +62,7 @@ export function mascararEmail(email: unknown): string {
   const limpo = email.trim();
   const arroba = limpo.indexOf("@");
   if (arroba < 1) return "***";
-  const dominio = limpo.slice(arroba + 1).toLowerCase();
-  // O domínio só entra se for domínio: senão vira texto livre no log.
-  if (!/^[a-z0-9.-]{1,100}$/.test(dominio)) return "***";
-  return `${limpo.slice(0, arroba).slice(0, 2).toLowerCase()}***@${dominio}`;
+  return `${limpo.slice(0, arroba).slice(0, 2).toLowerCase()}***@${limpo.slice(arroba + 1).toLowerCase().slice(0, 100)}`;
 }
 
 function sanearNo(valor: unknown, nivel: number): unknown {
@@ -88,8 +76,6 @@ function sanearNo(valor: unknown, nivel: number): unknown {
     }
     return saida;
   }
-  // O valor também passa pela máscara (a pilha de um erro repete a mensagem na primeira linha).
-  if (typeof valor === "string") return mascararMensagem(valor);
   return valor;
 }
 
@@ -104,13 +90,10 @@ export function sanearDetalhe(detalhe: unknown): Record<string, unknown> | null 
 /**
  * IP de quem chamou: `cf-connecting-ip` quando existe; senão a ÚLTIMA entrada do `x-forwarded-for`
  * (a que o proxy acrescenta; as anteriores o cliente pode forjar), nunca a primeira. Só vale se
- * for IP de verdade (IPv4 com quatro partes de 0 a 255, ou IPv6): um valor torto derrubaria o
- * insert na coluna `inet` e o evento inteiro sumiria.
+ * parecer IP: um valor torto derrubaria o insert na coluna `inet`.
  */
 export function ipDaRequisicao(req: Request | null | undefined): string | null {
-  const ipv4 = (v: string) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(v) && v.split(".").every((p) => Number(p) <= 255);
-  const ipv6 = (v: string) => /^[0-9a-fA-F:.]{2,45}$/.test(v) && (v.match(/:/g) ?? []).length >= 2 && (v.match(/::/g) ?? []).length <= 1;
-  const parece = (v: string) => ipv4(v) || ipv6(v);
+  const parece = (v: string) => /^[0-9a-fA-F:.]{3,45}$/.test(v);
   const cloudflare = (req?.headers.get("cf-connecting-ip") ?? "").trim();
   if (cloudflare) return parece(cloudflare) ? cloudflare : null;
   const entradas = (req?.headers.get("x-forwarded-for") ?? "").split(",").map((e) => e.trim()).filter(Boolean);
@@ -215,21 +198,6 @@ export async function registrarErroDaEdge(
   });
 }
 
-/** Falha de rotina agendada (cron): sem pessoa, sem requisição de pessoa, origem 'rotina'. */
-export async function registrarErroDaRotina(
-  admin: ClienteDeLog | null | undefined,
-  funcao: string,
-  erro: unknown,
-  detalhe?: Record<string, unknown>,
-): Promise<void> {
-  const mensagem = erro instanceof Error ? erro.message : typeof erro === "string" ? erro : "Erro inesperado";
-  await registrarLog(admin, null, {
-    categoria: "erro", nivel: "erro", acao: "erro_rotina", resultado: "falha", origem: "rotina",
-    tela: `edge/${funcao}`, mensagem,
-    detalhe: { funcao, tipo: erro instanceof Error ? erro.name : typeof erro, ...(detalhe ?? {}) },
-  });
-}
-
 /**
  * Cliente de log pelo PostgREST com a service role do ambiente, sem depender do supabase-js: o
  * `catch` de qualquer função consegue registrar o erro sem ter criado cliente antes. Null sem
@@ -259,79 +227,39 @@ export function clienteDeLogDoAmbiente(): ClienteDeLog | null {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
-// Embrulho do handler (o jeito de ligar o log nas funções da Pólobh)
-
-/**
- * O motivo de uma resposta de erro que a própria função montou (`json({ erro: "…" }, 502)`): os
- * handlers do app devolvem `erro` ou `error`. Lê uma CÓPIA da resposta — o corpo original segue
- * intacto para quem chamou — e desiste em 500 ms (nenhuma função do app responde erro em
- * streaming, mas o log não pode prender a resposta se um dia responder). O texto guardado é
- * cortado depois, em `linhaDoLog`.
- */
-export async function motivoDaResposta(resposta: Response): Promise<string> {
-  const reserva = `Resposta ${resposta.status}`;
-  try {
-    const texto = await Promise.race([
-      resposta.clone().text(),
-      new Promise<string>((resolver) => setTimeout(() => resolver(""), 500)),
-    ]);
-    try {
-      const corpo = JSON.parse(texto) as Record<string, unknown>;
-      const motivo = corpo?.erro ?? corpo?.error ?? corpo?.message;
-      if (typeof motivo === "string" && motivo.trim()) return motivo.slice(0, 2000);
-    } catch { /* não era JSON: vale o texto */ }
-    return texto.trim().slice(0, 2000) || reserva;
-  } catch {
-    return reserva;
-  }
-}
-
-type Handler = (req: Request) => Response | Promise<Response>;
-
-const RESPOSTA_GENERICA = () =>
-  new Response(JSON.stringify({ ok: false, erro: "Não foi possível concluir a operação." }), {
-    status: 500,
-    // Com o CORS aberto, como as funções do app: o navegador mostra o JSON, não um erro de CORS.
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-  });
-
-/**
- * Embrulha o handler do `Deno.serve` para que TODO erro da função chegue ao log, sem reescrever a
- * função:
- *  · exceção que escapou do handler (não havia `catch` de nível superior) → registra, escreve no
- *    console e devolve 500 com mensagem genérica (antes o Deno devolvia um 500 cru);
- *  · resposta com status >= 500 que a própria função montou (o `catch` dela, ou um
- *    `return json(..., 502)` no meio do código) → registra com o motivo que ela devolveu e entrega
- *    a mesma resposta, sem mudar nada para quem chamou.
- * Os `console.error` que as funções já tinham continuam onde estão. O registro espera no máximo
- * 1,5 s (o `fetch` do cliente de log) e nunca falha.
- *
- * `rotina: true` para as funções chamadas pelo pg_cron: a falha vai como `erro_rotina`, origem
- * 'rotina', sem IP (quem chama é o próprio banco).
- *
- *   Deno.serve(comRegistroDeErros("nome-da-funcao", async (req) => { ... }));
- */
-export function comRegistroDeErros(funcao: string, handler: Handler, opcoes: { rotina?: boolean } = {}): Handler {
-  const registrar = (erro: unknown, req: Request, detalhe?: Record<string, unknown>) =>
-    opcoes.rotina
-      ? registrarErroDaRotina(clienteDeLogDoAmbiente(), funcao, erro, detalhe)
-      : registrarErroDaEdge(clienteDeLogDoAmbiente(), req, funcao, erro, undefined, detalhe);
-
-  return async (req: Request) => {
-    let resposta: Response;
-    try {
-      resposta = await handler(req);
-    } catch (erro) {
-      await registrar(erro, req);
-      console.error(`[${funcao}]`, erro instanceof Error ? erro.message : "falha");
-      return RESPOSTA_GENERICA();
-    }
-    try {
-      if (resposta.status >= 500) {
-        await registrar(await motivoDaResposta(resposta), req, { status: resposta.status });
-      }
-    } catch { /* log nunca derruba a resposta */ }
-    return resposta;
-  };
-}
+// =================================================================================================
+// EXEMPLO DE USO (apague ao copiar). A mudança em cada função é mínima: um import e uma linha no
+// `catch` de nível superior. O `console.error` que já existia FICA.
+//
+//   import { clienteDeLogDoAmbiente, registrarErroDaEdge, registrarLog } from "../_shared/log.ts";
+//
+//   Deno.serve(async (req) => {
+//     try {
+//       // ... a função como já era ...
+//     } catch (erro) {
+//       await registrarErroDaEdge(clienteDeLogDoAmbiente(), req, "nome-da-funcao", erro);
+//       console.error("[nome-da-funcao]", erro instanceof Error ? erro.message : "falha");
+//       return json(req, { error: "Não foi possível concluir a operação." }, 500);
+//     }
+//   });
+//
+// Resposta com status >= 500 devolvida FORA do catch (um `return json(..., 502)` no meio do código)
+// também registra, do mesmo jeito, antes do `return`.
+//
+// Ato de administração feito pela função (criou usuário, definiu senha) — com o cliente de serviço
+// que a função já tem, e sem a senha em lugar nenhum:
+//
+//   await registrarLog(admin, req, {
+//     categoria: "acesso", acao: "usuario_criado", atorId: chamador.id, atorNome: nomeDoChamador,
+//     tela: "/acessos", alvoTipo: "usuario", alvoId: novoId, alvoRotulo: nome,
+//     detalhe: { grupo: grupoId },
+//   });
+//
+// Rotina sem usuário (cron): não há requisição de pessoa, então `req` é null e a origem é 'rotina'.
+//
+//   await registrarLog(clienteDeLogDoAmbiente(), null, {
+//     categoria: "erro", nivel: "erro", acao: "erro_rotina", resultado: "falha", origem: "rotina",
+//     tela: "edge/nome-da-rotina", mensagem: erro instanceof Error ? erro.message : "falha",
+//     detalhe: { etapa: "leitura" },
+//   });
+// =================================================================================================

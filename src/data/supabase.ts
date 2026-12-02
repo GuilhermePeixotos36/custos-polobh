@@ -4,6 +4,7 @@
  * gravados no formato exato do domínio (camelCase), então o mapeamento
  * coluna→objeto é direto. Snapshots embutidos: `ecs.cliente` e `oss.fornecedor`.
  */
+import { registrarErroDeRequisicao } from "@/lib/logs/registrarLog";
 import { supabase } from "@/lib/supabaseClient";
 import { producaoPadrao, producaoZerada, linhasProducaoLegado, honorariosPadrao, encargosPadrao, normalizarTaxa, bvVazio, rotuloNumeroEc } from "@/domain/calc";
 import { normalizarProjetoInfo, sincronizarCamposLegados } from "@/domain/projeto";
@@ -28,7 +29,6 @@ import {
 } from "@/domain/anexos";
 import { onlyDigits } from "@/lib/format";
 import { auditar } from "@/store/logs";
-import { registrarErroDeRequisicao } from "@/lib/logs/registrarLog";
 import { useAuth } from "@/store/auth";
 
 /** O usuário atual pode GRAVAR os blocos financeiros da OS? (espelha a RLS de os_financeiro) */
@@ -83,6 +83,8 @@ import type {
   Projeto,
   RegistroBackup,
   Representante,
+  ResultadoExclusaoCadastro,
+  UsoDoCadastro,
   Usuario,
 } from "./types";
 import type { PosseDeEdicao } from "@/domain/travaEdicao";
@@ -91,13 +93,11 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 
-function ok<T>({ data, error }: { data: T; error: { message: string } | null }): T {
+function ok<T>({ data, error }: { data: T; error: { message: string; code?: string } | null }): T {
   if (error) {
-    // LOGS (24/11/2026): este é o ponto por onde os erros do banco viram exceção no app, então é
-    // aqui que eles vão para a tela Logs (42501, a recusa da RLS, vai como acesso negado). Só a
-    // mensagem e o código — nunca `details`/`hint`, onde o Postgres põe o valor da linha. Sem
-    // `await`: o registro nunca atrasa nem derruba a operação.
-    registrarErroDeRequisicao(error.message, (error as { code?: string }).code);
+    // Ponto de captura 1 do padrão de Logs: todo erro do banco passa por aqui. Vai a mensagem e o
+    // código — nunca `details`/`hint`, onde o Postgres põe o valor da linha. 42501 vira acesso negado.
+    registrarErroDeRequisicao(error.message, error.code);
     throw new Error(error.message);
   }
   return data;
@@ -199,6 +199,8 @@ const clienteVazio = (): Cliente => ({
 function mapCliente(r: any): Cliente {
   return {
     id: r.id,
+    codigo: typeof r.codigo === "number" ? r.codigo : undefined,
+    ativo: r.ativo !== false,
     apelido: r.apelido ?? "",
     nome: r.nome ?? "",
     razaoSocial: r.razao_social ?? "",
@@ -224,7 +226,44 @@ function clienteRow(cru: Cliente) {
   };
 }
 
+/**
+ * Inativar, uso e exclusão — iguais para clientes e fornecedores (27/11/2026).
+ * Inativar é um UPDATE só da coluna `ativo` (o salvamento normal não a envia,
+ * para o formulário não reativar ninguém sem querer). Uso e exclusão são RPC:
+ * a unificação mexe em EC e OS, que quem cuida do cadastro nem sempre edita.
+ */
+function manutencaoDeCadastro(tipo: "cliente" | "fornecedor", tabela: "clientes" | "fornecedores", rotulo: "Cliente" | "Fornecedor") {
+  return {
+    async definirAtivo(id: string, ativo: boolean) {
+      ok(await supabase.from(tabela).update({ ativo }).eq("id", id));
+      auditar({
+        categoria: rotulo,
+        acao: `${tipo}.${ativo ? "reativar" : "inativar"}`,
+        mensagem: `${rotulo} ${ativo ? "reativado" : "inativado"} no cadastro`,
+        alvoId: id,
+      });
+    },
+    async uso(id: string) {
+      return (ok(await supabase.rpc("uso_do_cadastro", { p_tipo: tipo, p_id: id })) ?? {}) as UsoDoCadastro;
+    },
+    async excluir(id: string, destinoId?: string) {
+      const r = ok(
+        await supabase.rpc("excluir_cadastro", { p_tipo: tipo, p_id: id, p_destino: destinoId ?? null })
+      ) as ResultadoExclusaoCadastro | null;
+      auditar({
+        nivel: "aviso",
+        categoria: rotulo,
+        acao: destinoId ? `${tipo}.unificar` : `${tipo}.excluir`,
+        mensagem: destinoId ? `${rotulo} excluído do cadastro e unificado em outro registro` : `${rotulo} excluído do cadastro`,
+        alvoId: id,
+      });
+      return r ?? { itensEc: 0, oss: 0, ecs: 0, projetos: 0 };
+    },
+  };
+}
+
 const clienteRepo: ClienteRepository = {
+  ...manutencaoDeCadastro("cliente", "clientes", "Cliente"),
   async listar() {
     const data = ok(await supabase.from("clientes").select("*").order("nome"));
     return (data ?? []).map(mapCliente);
@@ -256,6 +295,8 @@ function mapFornecedor(r: any): Fornecedor {
   const contato = r.contato ?? {};
   return {
     id: r.id,
+    codigo: typeof r.codigo === "number" ? r.codigo : undefined,
+    ativo: r.ativo !== false,
     razaoSocial: r.razao_social ?? "",
     apelido: r.apelido ?? undefined,
     nomeFantasia: r.nome_fantasia ?? undefined,
@@ -294,6 +335,7 @@ function fornecedorRow(cru: Fornecedor) {
 }
 
 const fornecedorRepo: FornecedorRepository = {
+  ...manutencaoDeCadastro("fornecedor", "fornecedores", "Fornecedor"),
   async listar() {
     const data = ok(await supabase.from("fornecedores").select("*").order("razao_social"));
     return (data ?? []).map(mapFornecedor);
@@ -487,8 +529,7 @@ function mapEc(r: any): Ec {
   }
   return {
     id: r.id,
-    // ID simples (#12). Antes da migração a coluna não vem no `select *` → undefined → "—".
-    codigo: typeof r.codigo === "number" ? r.codigo : r.codigo != null ? Number(r.codigo) : undefined,
+    codigo: typeof r.codigo === "number" ? r.codigo : undefined,
     numero: r.numero,
     slugPublico: r.slug_publico ?? "",
     projetoId: r.projeto_id ?? "",
@@ -507,6 +548,7 @@ function mapEc(r: any): Ec {
     encargos: normalizarTaxa(r.producao?.encargos, encargosPadrao()),
     honorariosRotulo: r.producao?.honorariosRotulo || undefined,
     custosInternos: Array.isArray(r.producao?.custosInternos) ? r.producao.custosInternos : [],
+    fechamento: r.producao?.fechamento === true,
     encargosRotulo: r.producao?.encargosRotulo || undefined,
     responsavel: r.responsavel ?? "",
     validadeDias: r.validade_dias ?? 30,
@@ -537,6 +579,8 @@ function ecRow(ec: Ec) {
       encargosRotulo: ec.encargosRotulo ?? "",
       // Custos internos da rentabilidade (15/09/2026) — ver `Ec.custosInternos`.
       custosInternos: ec.custosInternos ?? [],
+      // Versão de fechamento (27/11/2026) — ver `Ec.fechamento`.
+      ...(ec.fechamento ? { fechamento: true } : {}),
     },
     responsavel: padronizarTexto(ec.responsavel, "titulo"),
     validade_dias: ec.validadeDias,
@@ -593,6 +637,15 @@ const SELECT_EC_PAINEL =
  */
 const ecRecemSalva = new Map<string, { ec: Ec; em: number }>();
 
+/**
+ * A cópia do servidor leva o jsonb `producao` inteiro — e com ele a marca de
+ * Fechamento da versão anterior. Versão nova é trabalho reaberto: volta a ser
+ * numerada. Quem quer o fechamento marca depois (ver `gerarFechamentoEc`).
+ */
+async function semFechamentoHerdado(ec: Ec): Promise<Ec> {
+  return ec.fechamento ? ecRepo.salvar({ ...ec, fechamento: false }) : ec;
+}
+
 const ecRepo: EcRepository = {
   async listar() {
     const data = ok(await supabase.from("ecs").select(SELECT_EC).order("criado_em", { ascending: false }));
@@ -648,8 +701,9 @@ const ecRepo: EcRepository = {
     return salvas ?? observacoes;
   },
   async importar(origemId, destino) {
+    // A marca de Fechamento é da versão que a recebeu, não da cópia.
     const novoId = ok(
-      await supabase.rpc("importar_ec", { p_origem: origemId, p_ec: ecRow(destino) })
+      await supabase.rpc("importar_ec", { p_origem: origemId, p_ec: ecRow({ ...destino, fechamento: false }) })
     ) as string;
     const nova = await this.obter(novoId);
     if (!nova) throw new Error("Falha ao reler a EC importada.");
@@ -665,7 +719,7 @@ const ecRepo: EcRepository = {
     const r = ok(await supabase.rpc("nova_versao_ec_com_mapa", { p_ec_id: id })) as { id: string; mapa: Record<string, string> };
     const nova = await this.obter(r.id);
     if (!nova) throw new Error("Falha ao reler a nova versão.");
-    return { ec: nova, mapa: r.mapa ?? {} };
+    return { ec: await semFechamentoHerdado(nova), mapa: r.mapa ?? {} };
   },
   async marcarBaixada(id, impressao) {
     if (!isUuid(id)) return;
@@ -689,7 +743,7 @@ const ecRepo: EcRepository = {
     const novoId = ok(await supabase.rpc("nova_versao_ec", { p_ec_id: id })) as string;
     const nova = await this.obter(novoId);
     if (!nova) throw new Error("Falha ao reler a nova versão.");
-    return nova;
+    return semFechamentoHerdado(nova);
   },
   async definirAtiva(id) {
     const ec = await this.obter(id);
@@ -744,8 +798,7 @@ export function mapOs(r: any): Os {
   };
   return {
     id: r.id,
-    // ID simples (#87) — mesma regra da EC: ausente antes da migração.
-    codigo: typeof r.codigo === "number" ? r.codigo : r.codigo != null ? Number(r.codigo) : undefined,
+    codigo: typeof r.codigo === "number" ? r.codigo : undefined,
     numero: r.numero,
     slugCredenciamento: r.slug_credenciamento ?? "",
     seq: r.seq,
@@ -885,7 +938,8 @@ const osRepo: OsRepository = {
       const { error: erroDevolucao } = await supabase.rpc("devolver_dados_fiscais_para_ec", {
         p_os_id: id,
         p_codigo_servico: os.financeiro.codigoServico ?? "",
-        p_ordem_compra: os.financeiro.ordemCompra ?? "",
+        // A ordem de compra é da EC desde 27/11/2026: vazio aqui = a RPC não mexe nela.
+        p_ordem_compra: "",
       });
       if (erroDevolucao) console.warn("Não foi possível devolver os dados fiscais à EC:", erroDevolucao.message);
     }
@@ -918,6 +972,15 @@ const osRepo: OsRepository = {
     });
     return salvo;
   },
+  async salvarObservacoes(osId, observacoes) {
+    // RPC própria (ver a migração `os_observacoes_gravacao_propria`): grava só a
+    // conversa, sem tocar em `atualizado_em`. Antes ela só ia ao banco junto com a
+    // OS inteira — e a resposta dada numa OS em leitura ou emitida se perdia.
+    const salvas = ok(
+      await supabase.rpc("salvar_observacoes_os", { p_os_id: osId, p_observacoes: observacoes })
+    ) as unknown as Observacao[] | null;
+    return salvas ?? observacoes;
+  },
   async fecharItensNaEc(osId) {
     const { data, error } = await supabase.rpc("marcar_itens_da_os_como_emitidos", { p_os_id: osId });
     if (error) throw new Error(error.message);
@@ -938,8 +1001,16 @@ const osRepo: OsRepository = {
         p_fornecedor: dados.fornecedor ? padronizarFornecedor(dados.fornecedor) : null,
       })
     ) as unknown as string;
-    const salvo = await this.obter(novoId);
+    let salvo = await this.obter(novoId);
     if (!salvo) throw new Error("Falha ao reler a nova versão da OS.");
+    // A REVISÃO DA DIREÇÃO não passa para a versão nova (27/11/2026): a cópia
+    // trazia `validadoEm` junto com o contrato, e a OS cultural reemitida já
+    // nascia "revisada" sem ninguém ter olhado o que mudou.
+    if (salvo.contrato?.validadoEm || salvo.contrato?.validadoPor) {
+      const contrato = { ...salvo.contrato, validadoEm: undefined, validadoPor: undefined };
+      ok(await supabase.from("oss").update({ contrato }).eq("id", novoId));
+      salvo = { ...salvo, contrato };
+    }
     auditar({
       categoria: "OS",
       acao: "os.nova_versao",
@@ -1012,12 +1083,24 @@ const authRepo: AuthRepository = {
       };
     });
   },
+  // Desde 26/11/2026 `perfis` tem o e-mail (padrão de Acessos): a lista sai direto do banco, sem a
+  // Edge antiga `gerenciar-usuarios` (aposentada). Colunas listadas: a sessão não lê o CPF.
   async usuariosCompletos() {
-    const { data, error } = await supabase.functions.invoke("gerenciar-usuarios", { body: { acao: "listar" } });
-    if (error) throw new Error((error as { message?: string }).message ?? "Falha ao listar usuários.");
-    const resposta = data as { ok: boolean; erro?: string; usuarios?: Usuario[] };
-    if (!resposta?.ok) throw new Error(resposta?.erro ?? "Não foi possível listar os usuários.");
-    return resposta.usuarios ?? [];
+    const data = ok(await supabase.from("perfis").select("id, nome, email, papel, telefone, area_id, ativo, areas(nome)").order("nome"));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (data ?? []).map((r: any): Usuario => {
+      const area = Array.isArray(r.areas) ? r.areas[0] : r.areas;
+      return {
+        id: r.id,
+        nome: r.nome ?? "",
+        email: r.email ?? "",
+        telefone: r.telefone ?? "",
+        papel: r.papel,
+        ativo: r.ativo ?? true,
+        areaId: r.area_id ?? undefined,
+        areaNome: area?.nome ?? undefined,
+      };
+    });
   },
   criarUsuario: (dados) => gerenciarUsuarios({ acao: "criar", ...dados }),
   atualizarUsuario: (dados) => gerenciarUsuarios({ acao: "atualizar", ...dados }),
@@ -1078,6 +1161,7 @@ const areaRepo: AreaRepository = {
 function mapProjeto(r: any): Projeto {
   return {
     id: r.id,
+    codigo: typeof r.codigo === "number" ? r.codigo : undefined,
     nome: r.nome ?? "",
     cliente: r.cliente ?? clienteVazio(),
     info: normalizarProjetoInfo(r.projeto),

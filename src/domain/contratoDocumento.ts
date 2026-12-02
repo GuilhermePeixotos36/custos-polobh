@@ -35,7 +35,7 @@ import {
   clausulasPadrao,
   type ClausulasDaCasa,
   FECHO_CONTRATO,
-  modeloDoContrato,
+  modeloDaOs,
   RESSALVA_VALORES,
   textoDaClausula,
   type ChaveClausula,
@@ -336,12 +336,23 @@ function corpoDoObjeto(os: Os, modelo: ModeloContrato, intro: string, projetoCom
       : nomeProjeto;
   if (identificacao) out.push("", `**${identificacao}**`);
 
+  // A FORMA DE PAGAMENTO do contrato é a escolhida no faturamento da OS
+  // (27/11/2026): dados bancários, cartão ou boleto. O texto do bloco de contrato
+  // ("À vista, no ato da emissão da nota…") passa a ser o PRAZO. Enquanto a OS
+  // não tem a opção escolhida, o contrato sai como sempre saiu — é o que mantém
+  // iguais os contratos já emitidos.
+  const meio = os.financeiro?.meioPagamento || "";
+  const textoPagamento = (ct.formaPagamento ?? "").trim();
+  const pagamento = meio
+    ? [`**Forma de Pagamento:** ${meio}`, ...(textoPagamento ? [`**Prazo de Pagamento:** ${textoPagamento}`] : [])]
+    : [`**Forma de Pagamento:** ${textoPagamento || "(não informada)"}`];
+
   out.push(
     "",
     "VALORES E FORMA DE PAGAMENTO:",
     "",
     `**Valor Total a Pagar: ${brl(ct.valorAPagar)}**`,
-    `**Forma de Pagamento:** ${(ct.formaPagamento ?? "").trim() || "(não informada)"}`,
+    ...pagamento,
     "",
     (ct.observacoesGerais ?? "").trim() || RESSALVA_VALORES
   );
@@ -369,7 +380,7 @@ export interface ContextoContrato {
  * lugar de onde a OS impressa e a tela tiram a resposta.
  */
 export function montarContrato(os: Os, { cliente, empresas, testemunhas, titulo, clausulasDaCasa }: ContextoContrato): ContratoDocumento {
-  const modelo = os.contrato.modelo || modeloDoContrato(os.projeto.modalidade);
+  const modelo = modeloDaOs(os);
   const tomador: DadosTomador | null = dadosDoTomador(os.contrato.contratante || os.financeiro.tomador, {
     cliente,
     empresas,

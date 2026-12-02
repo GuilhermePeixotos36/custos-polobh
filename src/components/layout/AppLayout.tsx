@@ -24,6 +24,8 @@ import { ConviteAvisos } from "@/components/ConviteAvisos";
 import { cx } from "@/lib/format";
 import { FolderPanel } from "@/components/padrao/FolderTabs";
 import { useVersaoDoApp } from "@/hooks/useVersaoDoApp";
+import { DefinirNovaSenha } from "@/components/DefinirNovaSenha";
+import { useNavegacaoPorTeclado } from "@/hooks/useNavegacaoPorTeclado";
 
 /**
  * Casca autenticada (design system LSPRO, 24/11/2026): barra lateral clara no computador — marca,
@@ -76,11 +78,17 @@ export function AppLayout() {
   usePushPendencias();
   useAbrirDoAviso(!!usuario);
 
+  const senhaProvisoria = useAuth((s) => s.senhaProvisoria);
+  // Preencher pelo teclado: Tab seleciona o valor, seta para baixo abre a lista (ver o hook).
+  useNavegacaoPorTeclado();
+
   // Aguarda a sessão inicial resolver antes de decidir redirecionar.
   if (carregando) {
     return <div className="min-h-screen grid place-items-center text-muted-foreground">Carregando…</div>;
   }
   if (!usuario) return <Navigate to="/login" replace />;
+  // Senha provisória (definida por quem administra os acessos): nenhuma tela antes da troca.
+  if (senhaProvisoria) return <DefinirNovaSenha />;
 
   return (
     <CascaDoApp

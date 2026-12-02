@@ -3,11 +3,11 @@ import { create } from "zustand";
 import type { Papel, Usuario } from "@/data/types";
 import { supabase } from "@/lib/supabaseClient";
 import { auditar, definirAtor } from "@/store/logs";
-import { registrarFalhaDeLogin, registrarLoginUmaVez, registrarLogoutAntesDeSair } from "@/lib/logs/registrarLog";
 import { traduzirErroDeSenha } from "@/domain/senha";
 import type { User } from "@supabase/supabase-js";
-import { carregarMinhasPermissoes, MigracaoAusente } from "@/lib/acessos/acessosStore";
-import { permissoesDosRecursos, recursosDasPermissoes, type Permissao } from "@/lib/acessos/permissoes";
+import { RECURSO_LEGADO } from "@/config/acessos/catalogo";
+import { carregarMinhasPermissoes, trocarMinhaSenha } from "@/lib/acessos/acessosStore";
+import { registrarFalhaDeLogin, registrarLoginUmaVez, registrarLogoutAntesDeSair } from "@/lib/logs/registrarLog";
 
 export type Recurso =
   | "projetos"
@@ -20,6 +20,8 @@ export type Recurso =
   | "oss.validarContrato"
   | "oss.etapaFinanceiro"
   | "oss.etapaBackoffice"
+  | "oss.statusLote"
+  | "oss.excluir"
   | "contratos.clausulas"
   | "oss.financeiro"
   | "oss.financeiro.editar"
@@ -35,8 +37,7 @@ export type Recurso =
   | "configuracoes"
   | "logs"
   | "guia"
-  // Telas de Acessos (padrão de Acessos LSPRO, 24/11/2026): o "ver" de cada sub-aba, para o
-  // menu e a rota /acessos. Criar, editar e inativar ficam só no grupo (`usePermissoes().pode`).
+  // Só do front (26/11/2026): as telas de Acessos, para o menu e a rota.
   | "acessos.usuarios"
   | "acessos.grupos";
 
@@ -52,6 +53,8 @@ export const TODOS_RECURSOS: Recurso[] = [
   "oss.validarContrato",
   "oss.etapaFinanceiro",
   "oss.etapaBackoffice",
+  "oss.statusLote",
+  "oss.excluir",
   "contratos.clausulas",
   "oss.financeiro",
   "oss.financeiro.editar",
@@ -67,8 +70,6 @@ export const TODOS_RECURSOS: Recurso[] = [
   "configuracoes",
   "logs",
   "guia",
-  "acessos.usuarios",
-  "acessos.grupos",
 ];
 
 /**
@@ -160,7 +161,7 @@ export const PERMISSOES_ESPECIAIS: { key: Recurso; label: string; hint: string }
   {
     key: "oss.validarContrato",
     label: "Revisar a OS cultural (Direção de Produção)",
-    hint: "Recebe a pendência de revisar a OS cultural com contrato (preenchida pela Produção) e a envia ao Financeiro",
+    hint: "Recebe a pendência de revisar a OS cultural (preenchida pela Produção) e a envia ao Financeiro",
   },
   /**
    * QUEM É COBRADO por cada etapa da OS (11/11/2026). Separado de quem PODE
@@ -270,56 +271,36 @@ export const ROTULO_PAPEL: Record<Papel, string> = {
  */
 export const PAPEIS_AREA: Papel[] = ["Direcao", "Producao", "Administrativo"];
 
-/** O grupo de permissão de quem está logado (padrão de Acessos). */
-export interface GrupoDoUsuario {
-  id: string;
-  nome: string;
-  sistema: boolean;
-}
-
 interface AuthState {
   usuario: Usuario | null;
   /**
-   * Recursos liberados. Com os grupos de permissão no banco, são os que o GRUPO libera (traduzidos
-   * pelo mapa do catálogo); no modo de compatibilidade, os da área (sem área, o padrão do papel).
+   * Recursos liberados pelo GRUPO de permissão do usuário (26/11/2026), traduzidos para as chaves
+   * antigas pelo mapa `RECURSO_LEGADO` — as telas continuam perguntando `pode("oss.emitir")`.
+   * null = ainda não carregado.
    */
   recursos: Recurso[] | null;
-  /** Permissões tela × ação do grupo (no modo de compatibilidade, as equivalentes aos recursos). */
-  permissoes: Permissao[];
-  /** Permissões específicas do usuário (catálogo `PERMISSOES_ESPECIAIS`; a Pólobh não tem nenhuma). */
-  especiais: string[];
-  grupo: GrupoDoUsuario | null;
-  /**
-   * MODO DE COMPATIBILIDADE: o banco ainda não tem a migration dos grupos (20261124150000). Vale o
-   * comportamento de antes (área + papel) e a tela de Acessos mostra um aviso em vez de abrir.
-   * Falha de rede NÃO é modo de compatibilidade: vira "sem permissão" até recarregar.
-   */
-  legado: boolean;
+  /** A senha foi definida por outra pessoa: o app pede a troca antes de qualquer tela. */
+  senhaProvisoria: boolean;
+  /** As permissões cruas do grupo (tela + ação) e se ele é o de sistema. */
+  permissoesGrupo: { tela: string; acao: string }[];
+  grupoSistema: boolean;
+  /** Pode esta ação nesta tela do catálogo (src/config/acessos/catalogo.ts)? */
+  podeAcao: (tela: string, acao: string) => boolean;
   /** true até a sessão inicial ser resolvida (evita redirect prematuro). */
   carregando: boolean;
   pode: (r: Recurso) => boolean;
   entrarComEmail: (email: string, senha: string) => Promise<{ ok: boolean; erro?: string }>;
   /** Troca a própria senha, já logado. Pede a atual para confirmar quem é. */
   trocarSenha: (atual: string, nova: string) => Promise<{ ok: boolean; erro?: string }>;
-  /** Manda o e-mail de redefinição de senha (a tela de login, sem sessão). */
+  /** Manda o e-mail com o link para criar uma nova senha (tela de login, sem sessão). */
   pedirRedefinicaoSenha: (email: string) => Promise<{ ok: boolean; erro?: string }>;
   /** Grava a senha nova de quem chegou pelo link do e-mail. */
   definirSenhaPeloLink: (nova: string) => Promise<{ ok: boolean; erro?: string }>;
+  /** Depois da troca da senha provisória: libera o app. */
+  marcarSenhaDefinitiva: () => void;
   sair: () => Promise<void>;
   /** Inicializa a sessão a partir do Supabase (chamado uma vez no boot). */
   bootstrap: () => Promise<void>;
-  /** Relê perfil e permissões (depois de mexer em Acessos, o próprio grupo pode ter mudado). */
-  recarregarPermissoes: () => Promise<void>;
-}
-
-/** As permissões do modo de compatibilidade: as da área, ou o padrão do papel sem área. */
-function recursosLegados(papel: Papel, daArea: Recurso[] | null): Recurso[] {
-  // Papel que não está na matriz (dado torto) devolvia `undefined` e derrubava a tela inteira
-  // num `.includes` de nada. Sem permissão é uma resposta; tela branca não é.
-  const base = daArea && daArea.length ? daArea : (PERMISSOES[papel] ?? []);
-  // Quem administrava usuários e áreas (`configuracoes`) é quem vê o menu "Acessos" — que, sem
-  // o banco novo, só mostra o aviso de atualização pendente.
-  return base.includes("configuracoes") ? [...base, "acessos.usuarios", "acessos.grupos"] : base;
 }
 
 /** Formato da área trazida no join de `perfis`. */
@@ -333,53 +314,44 @@ export const useAuth = create<AuthState>((set, get) => {
   async function carregarPerfil(user: User) {
     const { data, error } = await supabase
       .from("perfis")
-      .select("nome, papel, telefone, area_id, ativo, areas(nome, recursos)")
+      .select("nome, papel, telefone, area_id, ativo, status, senha_provisoria, areas(nome)")
       .eq("id", user.id)
       .maybeSingle();
 
     if (error || !data) {
       // Usuário sem perfil cadastrado: não tem acesso a nada.
       definirAtor(null);
-      set({ usuario: null, recursos: null, permissoes: [], especiais: [], grupo: null, carregando: false });
+      set({ usuario: null, recursos: null, senhaProvisoria: false, carregando: false });
       return null;
     }
-    // CONTA INATIVA (24/09/2026). A RLS já recusa tudo — o que falta é dizer o
-    // motivo. A política de `perfis` deixa cada um ler a PRÓPRIA linha
-    // justamente para esta distinção existir: sem ela, a tela não saberia
-    // separar "sua conta foi desativada" de "seu usuário não tem perfil", e a
-    // pessoa abriria chamado de um defeito que não existe.
-    if ((data as { ativo?: boolean }).ativo === false) {
+    // CONTA INATIVA ou PENDENTE (26/11/2026: três estados). A RLS já recusa tudo — o que falta é
+    // dizer o motivo, por isso a política de `perfis` deixa cada um ler a PRÓPRIA linha.
+    const status = (data as { status?: string }).status ?? ((data as { ativo?: boolean }).ativo ? "ativo" : "inativo");
+    if (status !== "ativo") {
       definirAtor(null);
-      set({ usuario: null, recursos: null, permissoes: [], especiais: [], grupo: null, carregando: false });
-      // PENDENTE (padrão de Acessos): a conta existe no Auth mas ninguém a liberou na tela de
-      // Acessos. A coluna `status` só existe depois da migration; antes dela, todo `ativo = false`
-      // é inativo, como sempre foi.
-      const { data: comStatus } = await supabase.from("perfis").select("status").eq("id", user.id).maybeSingle();
-      return (comStatus as { status?: string } | null)?.status === "pendente" ? ("pendente" as const) : ("inativo" as const);
+      set({ usuario: null, recursos: null, senhaProvisoria: false, carregando: false });
+      return status === "pendente" ? ("pendente" as const) : ("inativo" as const);
     }
-    // O join volta como objeto (relação 1:1) — o tipo gerado do supabase-js
-    // descreve como array, daí o normalize abaixo.
-    const bruto = (data as { areas?: AreaJoin | AreaJoin[] | null }).areas;
-    const area = (Array.isArray(bruto) ? bruto[0] : bruto) ?? null;
 
-    // As permissões do GRUPO (padrão de Acessos). Sem a RPC no banco, o modo de compatibilidade.
-    let legado = false;
-    let grupo: GrupoDoUsuario | null = null;
-    let permissoes: Permissao[] = [];
-    let especiais: string[] = [];
+    // O GRUPO decide (26/11/2026). Cada permissão do grupo vira a chave antiga equivalente.
+    let recursos: Recurso[] = [];
+    let grupoNome: string | undefined;
+    let permissoesGrupo: { tela: string; acao: string }[] = [];
+    let grupoSistema = false;
     try {
       const minhas = await carregarMinhasPermissoes();
-      grupo = minhas?.grupo ?? null;
-      permissoes = minhas?.permissoes ?? [];
-      especiais = minhas?.especiais ?? [];
-    } catch (erro) {
-      if (erro instanceof MigracaoAusente) {
-        legado = true;
-      } else {
-        // Falha de rede não pode virar acesso: sem permissão até a próxima carga.
-        console.error("Falha ao carregar as permissões do grupo", erro);
-      }
+      grupoNome = minhas?.grupo?.nome;
+      permissoesGrupo = minhas?.permissoes ?? [];
+      grupoSistema = minhas?.grupo?.sistema === true;
+      const tem = (tela: string, acao: string) =>
+        minhas?.grupo?.sistema === true || (minhas?.permissoes ?? []).some((p) => p.tela === tela && p.acao === acao);
+      recursos = (Object.keys(RECURSO_LEGADO) as Recurso[]).filter((r) => tem(RECURSO_LEGADO[r].tela, RECURSO_LEGADO[r].acao));
+    } catch {
+      // Falha de rede não vira acesso: sem permissão até recarregar.
+      recursos = [];
     }
+    const bruto = (data as unknown as { areas?: AreaJoin | AreaJoin[] | null }).areas;
+    const area = (Array.isArray(bruto) ? bruto[0] : bruto) ?? null;
 
     const usuario: Usuario = {
       id: user.id,
@@ -388,20 +360,15 @@ export const useAuth = create<AuthState>((set, get) => {
       telefone: data.telefone ?? "",
       papel: data.papel as Papel,
       areaId: data.area_id ?? undefined,
-      // Sob o nome, na casca: o nome do grupo (o de sistema não tem área espelhada).
-      areaNome: grupo?.nome ?? area?.nome ?? undefined,
+      areaNome: grupoNome ?? area?.nome ?? undefined,
     };
-    const recursos: Recurso[] = legado
-      ? recursosLegados(usuario.papel, (area?.recursos as Recurso[] | undefined) ?? null)
-      : (recursosDasPermissoes(permissoes) as Recurso[]);
     definirAtor({ id: user.id, nome: usuario.nome, papel: usuario.papel });
     set({
       usuario,
       recursos,
-      permissoes: legado ? permissoesDosRecursos(recursos) : permissoes,
-      especiais,
-      grupo,
-      legado,
+      senhaProvisoria: (data as { senha_provisoria?: boolean }).senha_provisoria === true,
+      permissoesGrupo,
+      grupoSistema,
       carregando: false,
     });
     return usuario;
@@ -410,18 +377,21 @@ export const useAuth = create<AuthState>((set, get) => {
   return {
     usuario: null,
     recursos: null,
-    permissoes: [],
-    especiais: [],
-    grupo: null,
-    legado: false,
+    senhaProvisoria: false,
+    permissoesGrupo: [],
+    grupoSistema: false,
     carregando: true,
+
+    podeAcao: (tela, acao) =>
+      !!get().usuario && (get().grupoSistema || get().permissoesGrupo.some((p) => p.tela === tela && p.acao === acao)),
+
+    marcarSenhaDefinitiva: () => set({ senhaProvisoria: false }),
 
     pode: (r) => {
       const u = get().usuario;
       if (!u) return false;
-      // `recursos` já vem resolvido no carregamento: do grupo (padrão de Acessos) ou, no modo de
-      // compatibilidade, da área com o padrão do papel por baixo (`recursosLegados`). Grupo sem
-      // nenhuma permissão não cai no padrão do papel: não pode nada, como no banco.
+      // O grupo de permissão é a fonte de verdade (26/11/2026). Grupo sem uma permissão é
+      // "não pode" — nunca cai na matriz padrão do papel.
       return (get().recursos ?? []).includes(r);
     },
 
@@ -431,17 +401,10 @@ export const useAuth = create<AuthState>((set, get) => {
         password: senha,
       });
       if (error || !data.user) {
-        registrarFalhaDeLogin(email); // tela Logs: o banco mascara o e-mail; a senha não vai
-        return { ok: false, erro: "E-mail ou senha inválidos." };
+        registrarFalhaDeLogin(email);
+        return { ok: false, erro: "E-mail ou senha incorretos." };
       }
       const u = await carregarPerfil(data.user);
-      if (u === "pendente") {
-        await supabase.auth.signOut();
-        return {
-          ok: false,
-          erro: "Sua conta foi criada, mas ainda precisa ser ativada por um administrador na tela de Acessos.",
-        };
-      }
       if (u === "inativo") {
         await supabase.auth.signOut();
         return {
@@ -449,10 +412,18 @@ export const useAuth = create<AuthState>((set, get) => {
           erro: "A sua conta está inativa. Procure a Direção da Pólobh para reativar o acesso.",
         };
       }
+      if (u === "pendente") {
+        await supabase.auth.signOut();
+        return {
+          ok: false,
+          erro: "O seu acesso ainda não foi liberado. Fale com a TI.",
+        };
+      }
       if (!u) {
         await supabase.auth.signOut();
         return { ok: false, erro: "Seu usuário não tem um perfil de acesso configurado." };
       }
+      registrarLoginUmaVez("senha");
       auditar({
         categoria: "Autenticação",
         acao: "auth.login",
@@ -460,7 +431,6 @@ export const useAuth = create<AuthState>((set, get) => {
         usuario: u.nome,
         papel: u.papel,
       });
-      registrarLoginUmaVez("senha"); // tela Logs › Acessos (só depois do perfil ativo)
       return { ok: true };
     },
 
@@ -477,46 +447,25 @@ export const useAuth = create<AuthState>((set, get) => {
      * ninguém, não muda o perfil carregado. Só o `updateUser` depois é que
      * altera de fato a senha.
      */
+    /**
+     * Troca a senha de quem está logado, sempre informando a atual (26/11/2026: pela Edge
+     * `acessos`, que confere a senha atual num cliente descartável, tem freio de tentativas e
+     * tira a marca de senha provisória).
+     */
     trocarSenha: async (atual, nova) => {
-      const u = get().usuario;
-      if (!u?.email) return { ok: false, erro: "Sua sessão expirou. Entre de novo." };
-
-      const conferencia = await supabase.auth.signInWithPassword({ email: u.email, password: atual });
-      if (conferencia.error) {
-        auditar({
-          nivel: "aviso",
-          categoria: "Autenticação",
-          acao: "auth.senha.recusada",
-          mensagem: "Troca de senha recusada: senha atual incorreta",
-          usuario: u.nome,
-          papel: u.papel,
-        });
-        return { ok: false, erro: "Senha atual incorreta." };
+      if (!get().usuario) return { ok: false, erro: "Sua sessão expirou. Entre de novo." };
+      try {
+        await trocarMinhaSenha(atual, nova);
+        set({ senhaProvisoria: false });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, erro: traduzirErroDeSenha((e as Error).message) };
       }
-
-      const { error } = await supabase.auth.updateUser({ password: nova });
-      if (error) return { ok: false, erro: traduzirErroDeSenha(error.message) };
-
-      auditar({
-        categoria: "Autenticação",
-        acao: "auth.senha",
-        mensagem: "Senha alterada pelo próprio usuário",
-        usuario: u.nome,
-        papel: u.papel,
-      });
-      return { ok: true };
     },
 
     /**
-     * "Esqueceu a senha?" — o caminho que faltava (15/09/2026).
-     *
-     * Até aqui, quem esquecia a senha pedia ao suporte um convite novo, e o
-     * resultado prático era a senha do primeiro dia valendo para sempre: ninguém
-     * abre um chamado para trocar de senha.
-     *
-     * A resposta é SEMPRE a mesma, tenha o e-mail cadastro ou não. Dizer "este
-     * e-mail não existe" entrega quem trabalha na casa a quem perguntar — e o
-     * sistema tem os nomes de toda a equipe.
+     * "Esqueceu a sua senha?" (restaurado em 26/11/2026). A resposta é a MESMA tenha o e-mail
+     * cadastro ou não: dizer "este e-mail não existe" entregaria quem trabalha na casa.
      */
     pedirRedefinicaoSenha: async (email) => {
       const limpo = email.trim().toLowerCase();
@@ -526,30 +475,19 @@ export const useAuth = create<AuthState>((set, get) => {
       });
       // O erro do Supabase aqui costuma ser limite de envio, não "não existe".
       if (error) return { ok: false, erro: traduzirErroDeSenha(error.message) };
-      auditar({
-        categoria: "Autenticação",
-        acao: "auth.senha.redefinicao",
-        mensagem: `Redefinição de senha solicitada para ${limpo}`,
-      });
       return { ok: true };
     },
 
     /**
-     * A senha nova de quem chegou pelo link do e-mail.
-     *
-     * Aqui NÃO se pede a senha atual — quem chegou por este caminho não a tem,
-     * e é justamente isso que o link resolve. Quem garante que é a pessoa é o
-     * e-mail: o Supabase abre uma sessão de recuperação ao abrir o link, e sem
-     * ela `updateUser` falha.
+     * A senha nova de quem chegou pelo link do e-mail. Não pede a atual: quem garante que é a
+     * pessoa é a sessão de recuperação que o Supabase abre com o link. A senha foi escolhida pela
+     * própria pessoa, então deixa de ser provisória.
      */
     definirSenhaPeloLink: async (nova) => {
       const { error } = await supabase.auth.updateUser({ password: nova });
       if (error) return { ok: false, erro: traduzirErroDeSenha(error.message) };
-      auditar({
-        categoria: "Autenticação",
-        acao: "auth.senha.redefinida",
-        mensagem: "Senha redefinida pelo link enviado por e-mail",
-      });
+      await supabase.rpc("marcar_minha_senha_definitiva" as never).then(() => undefined, () => undefined);
+      set({ senhaProvisoria: false });
       return { ok: true };
     },
 
@@ -565,17 +503,12 @@ export const useAuth = create<AuthState>((set, get) => {
         });
       }
       definirAtor(null);
-      await registrarLogoutAntesDeSair(); // tela Logs: antes do signOut, no máximo 1,5 s
       // O aparelho para de receber os avisos de quem saiu (computador
       // compartilhado). Antes do signOut: a função precisa da sessão.
       await import("@/lib/push").then((m) => m.desligarNesteAparelho()).catch(() => {});
+      await registrarLogoutAntesDeSair();
       await supabase.auth.signOut();
-      set({ usuario: null, recursos: null, permissoes: [], especiais: [], grupo: null });
-    },
-
-    recarregarPermissoes: async () => {
-      const { data } = await supabase.auth.getUser();
-      if (data.user) await carregarPerfil(data.user);
+      set({ usuario: null, recursos: null, senhaProvisoria: false });
     },
 
     bootstrap: async () => {
@@ -591,7 +524,7 @@ export const useAuth = create<AuthState>((set, get) => {
           carregarPerfil(session.user);
         } else {
           definirAtor(null);
-          set({ usuario: null, recursos: null, permissoes: [], especiais: [], grupo: null, carregando: false });
+          set({ usuario: null, recursos: null, senhaProvisoria: false, carregando: false });
         }
       });
     },

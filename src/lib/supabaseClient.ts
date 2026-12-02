@@ -24,11 +24,8 @@ export const supabase = createClient(url, anon, {
   },
 });
 
-// LOGS (24/11/2026): o registrador recebe a chamada de RPC por INJEÇÃO, aqui, e não importa este
-// módulo — o tratamento de erro do app (que usa este cliente) importa o registrador, e um import
-// de volta faria um ciclo que, conforme a ordem do empacotador, dá tela em branco ("Cannot access
-// 'supabase' before initialization"). O cliente vai sem tipos porque `registrar_log` pode ainda não
-// existir no banco: sem ela o registrador se desliga sozinho pelo resto da sessão.
+// O registro de logs recebe o cliente por INJEÇÃO (padrão de Logs, ponto 0): o registrador não
+// importa este módulo — um ciclo de import aqui é tela em branco em produção com testes verdes.
 configurarRegistroDeLogs({
   rpc: (nome, argumentos) => (supabase as unknown as {
     rpc: (n: string, a: Record<string, unknown>) => PromiseLike<{ error: { code?: string; message?: string } | null }>;

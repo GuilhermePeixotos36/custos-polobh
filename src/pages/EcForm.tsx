@@ -17,6 +17,7 @@ import {
   CurrencyInput,
   Select,
   CarregandoTela,
+  GRUDE_CABECALHO,
 } from "@/components/ui";
 import { IcCopy, IcEye, IcSearch, IcBack } from "@/components/icons";
 import { repo } from "@/data";
@@ -34,6 +35,8 @@ import {
   rotuloTaxa,
   ROTULO_HONORARIOS_PADRAO,
   ROTULO_ENCARGOS_PADRAO,
+  versaoOs,
+  numeroOs,
 } from "@/domain/calc";
 import { motivoBloqueioEc, situacaoEc, ROTULO_SITUACAO_EC, TOM_SITUACAO_EC } from "@/domain/ec";
 import { projetoInfoVazio } from "@/domain/projeto";
@@ -41,6 +44,7 @@ import { gerarRentabilidadeExcel } from "@/lib/excel";
 import { gerarNovaVersaoEc } from "@/lib/novaVersaoEc";
 import { revisarEc, type RevisaoEc } from "@/domain/revisaoEc";
 import { RevisaoEcModal } from "@/components/RevisaoEcModal";
+import { consultarCnpj } from "@/lib/cnpj";
 import { AVISO_ORIGEM, buscarPorDocumento, ieDaBusca, useAoCompletarDocumento } from "@/lib/buscaPorDocumento";
 import {
   avisarFalhaRevisao, lembrarRevisados, pendentesDeRevisao, revisarPendentes, somenteMaiusculas,
@@ -54,11 +58,13 @@ import { RentabilidadeItens } from "@/components/RentabilidadeItens";
 import { EcGrupos } from "@/components/EcGrupos";
 import { NavegadorPendencias } from "@/components/NavegadorPendencias";
 import { ObservacoesGeraisEc } from "@/components/ObservacoesGeraisEc";
-import { SecaoPainel } from "@/components/padrao/SecaoPainel";
-import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
 import { pendenciasDaTela } from "@/domain/pendencias";
-import { contatoDeTexto, mesclarContatos, semVazios } from "@/domain/fornecedor";
-import { useMinhasPendencias } from "@/store/pendencias";
+import { comPerfilPeloDocumento, contatoDeTexto, mesclarContatos, semVazios } from "@/domain/fornecedor";
+import { useMinhasPendencias, usePendencias } from "@/store/pendencias";
+import { planoOsAoSalvarEc } from "@/domain/osAoSalvarEc";
+import { osEmDiaComAEc } from "@/domain/osAcompanhaEc";
+import { comDadosAtuaisDoProjeto } from "@/lib/projetoAoVivo";
+import { confirmar } from "@/store/confirm";
 import { useSugestoes } from "@/hooks/useSugestoes";
 import { EcSubGuias, type SubGuiaEc } from "@/components/EcSubGuias";
 import { flags } from "@/lib/flags";
@@ -71,11 +77,33 @@ import type {
   ContatoFornecedor,
   Ec,
   EcLinha,
+  Fornecedor,
   ModalidadeProjeto,
   ProjetoInfo,
   TaxaConfig,
+  Os,
 } from "@/data/types";
 import type { EcTotais } from "@/domain/calc";
+
+/** Monta um Fornecedor completo a partir dos campos conhecidos (resto vazio). */
+const fornecedorNovo = (p: Partial<Fornecedor>): Fornecedor =>
+  comPerfilPeloDocumento<Fornecedor>({
+  id: "",
+  razaoSocial: "",
+  nomeFantasia: "",
+  cnpj: "",
+  perfilTributario: "",
+  endereco: "",
+  inscricaoEstadual: "",
+  inscricaoMunicipal: "",
+  dadosBancarios: { tipoConta: "", banco: "", agencia: "", conta: "", chavePix: "" },
+  representante: "",
+  telefone: "",
+  email: "",
+  cnaes: [],
+  contatos: [],
+  ...p,
+  });
 
 const clienteVazio = (): Cliente => ({
   id: "",
@@ -308,15 +336,32 @@ export function EcForm() {
   const numero = numeroEc(ec.cliente.nome || "Cliente", ec.projeto.titulo || "Projeto", ec.versao);
   const temProjeto = Boolean(ec.projetoId);
 
+  /** Valida o CNPJ na Receita e registra o fornecedor no sistema (chamado pela tabela de custos). */
+  async function validarFornecedor(cnpj: string): Promise<string | null> {
+    try {
+      // A validação agora também roda sozinha (18/11/2026), e pode chegar antes
+      // de a lista de fornecedores carregar: quem já está no cadastro não é
+      // registrado de novo.
+      const existente = await repo.fornecedores.porCnpj(cnpj).catch(() => undefined);
+      if (existente) {
+        await reloadForn();
+        return existente.nomeFantasia || existente.razaoSocial || null;
+      }
+      const d = await consultarCnpj(cnpj);
+      await repo.fornecedores.salvar(fornecedorNovo({ cnpj: d.cnpj, razaoSocial: d.razaoSocial, nomeFantasia: d.nomeFantasia, endereco: d.endereco, perfilTributario: d.perfilTributario, telefone: d.telefone, email: d.email, inscricaoEstadual: d.inscricaoEstadual || "Isenta", inscricaoMunicipal: d.inscricaoMunicipal, cnaes: d.cnaes }));
+      await reloadForn();
+      const nome = d.nomeFantasia || d.razaoSocial;
+      toast(`Fornecedor ${nome} registrado no sistema.`, "success");
+      return nome;
+    } catch (e) {
+      toast((e as Error).message, "danger");
+      return null;
+    }
+  }
+
   /**
-   * Ao salvar a EC, acumula no cadastro de cada fornecedor citado os contatos
-   * informados nas linhas.
-   *
-   * Até 24/11/2026 isto também CRIAVA o cadastro de quem não existia, com a
-   * razão social digitada na linha — era uma das portas dos fornecedores
-   * "parecidos". Agora o fornecedor da linha só entra escolhido do cadastro ou
-   * cadastrado pelo "+" (ver `SeletorFornecedor`), então aqui só se completa
-   * a agenda de quem já está cadastrado.
+   * Ao salvar a EC, garante o cadastro de cada fornecedor citado e acumula os
+   * contatos.
    *
    * O campo da EC é uma linha de texto solta ("Maria (31) 99999-0000"), então
    * ela é separada em nome/telefone/e-mail antes de entrar na agenda do
@@ -324,13 +369,14 @@ export function EcForm() {
    * virar uma segunda Maria (ver `mesclarContatos`).
    */
   async function acumularFornecedores(linhas: EcLinha[]) {
-    const porCnpj = new Map<string, { contatos: ContatoFornecedor[] }>();
+    const porCnpj = new Map<string, { cnpjRaw: string; razao: string; contatos: ContatoFornecedor[] }>();
     for (const l of linhas) {
       const d = onlyDigits(l.fornecedorCnpj);
-      // CPF entra também: pessoa física tem cadastro e agenda como as demais.
+      // CPF entra também: pessoa física vira fornecedor cadastrado como as demais.
       if (d.length !== 14 && d.length !== 11) continue;
-      if (!porCnpj.has(d)) porCnpj.set(d, { contatos: [] });
+      if (!porCnpj.has(d)) porCnpj.set(d, { cnpjRaw: l.fornecedorCnpj, razao: l.fornecedorRazao, contatos: [] });
       const e = porCnpj.get(d)!;
+      if (!e.razao && l.fornecedorRazao) e.razao = l.fornecedorRazao;
       const c = contatoDeTexto(l.fornecedorContato);
       if (c) e.contatos = mesclarContatos(e.contatos, [c]);
     }
@@ -346,6 +392,8 @@ export function EcForm() {
           if (JSON.stringify(juntos) !== JSON.stringify(atuais)) {
             await repo.fornecedores.salvar({ ...existente, contatos: juntos });
           }
+        } else {
+          await repo.fornecedores.salvar(fornecedorNovo({ cnpj: info.cnpjRaw, razaoSocial: info.razao, contatos: info.contatos }));
         }
       })
     );
@@ -421,6 +469,83 @@ export function EcForm() {
    * Ao concluir, o botão mostra "Salvo" por um instante e a pessoa vai para a
    * visualização da EC (a não ser que `navegar` seja false).
    */
+  /**
+   * Leva às OS o que a gravação da EC decidiu (ver `planoOsAoSalvarEc`).
+   *
+   * A EC já está salva quando isto roda. As OS são relidas — a foto que a tela
+   * tinha é de quando a EC abriu —, e uma falha aqui não desfaz a EC: avisa
+   * qual OS ficou para trás, para a pessoa resolver nela.
+   */
+  async function aplicarPlanoNasOs(salvo: Ec, plano: { arquivar: Os[]; novaVersao: Os[] }, linhasAntes: EcLinha[] | null) {
+    // EC nova, ou EC sem OS nenhuma: não há o que levar.
+    if (!linhasAntes || !(ossData ?? []).length) return;
+    const existentes = new Set(salvo.linhas.map((l) => l.id));
+    const atuais = await repo.oss.porEc(salvo.id);
+    const falhas: string[] = [];
+    let arquivadas = 0;
+    let novas = 0;
+    let atualizadas = 0;
+    /** As que saem de cena nesta gravação — não são postas em dia. */
+    const foraDeCena = new Set([...plano.arquivar, ...plano.novaVersao].map((o) => o.id));
+    for (const alvo of plano.arquivar) {
+      const o = atuais.find((x) => x.id === alvo.id);
+      if (!o || o.status === "Arquivada") continue;
+      try {
+        await repo.oss.salvar({ ...o, ecLinhaIds: o.ecLinhaIds.filter((id) => existentes.has(id)), status: "Arquivada" });
+        arquivadas += 1;
+      } catch (e) {
+        falhas.push(`${o.numero}: ${(e as Error).message}`);
+      }
+    }
+    if (plano.novaVersao.length) {
+      const viva = await comDadosAtuaisDoProjeto(salvo);
+      for (const alvo of plano.novaVersao) {
+        const o = atuais.find((x) => x.id === alvo.id);
+        if (!o || o.status === "Arquivada") continue;
+        try {
+          const ids = o.ecLinhaIds.filter((id) => existentes.has(id));
+          const versao = versaoOs(atuais, salvo.id, o.fornecedor.cnpj, o.fornecedor.razaoSocial);
+          const numeroNovo = numeroOs(viva, o.fornecedor, versao, undefined, ids);
+          const nova = await repo.oss.gerarNovaVersao(o, { numero: numeroNovo, projeto: viva.projeto, cliente: viva.cliente });
+          atuais.push(nova); // a próxima do mesmo fornecedor conta esta — e ela é posta em dia logo abaixo
+          novas += 1;
+        } catch (e) {
+          falhas.push(`${o.numero}: ${(e as Error).message}`);
+        }
+      }
+    }
+    /*
+     * A OS ATIVA ACOMPANHA A EC (ver `domain/osAcompanhaEc`): valores, descritivo
+     * e título das OS ainda não emitidas são postos em dia agora, e não só
+     * quando alguém as abrir. A nova versão que acabou de nascer entra aqui
+     * também — ela é cópia da emitida e precisa receber o que mudou.
+     */
+    for (const o of atuais) {
+      if (foraDeCena.has(o.id) || o.status !== "Ativa") continue;
+      try {
+        const base = { ...o, ecLinhaIds: o.ecLinhaIds.filter((id) => existentes.has(id)) };
+        const emDia = osEmDiaComAEc(base, linhasAntes, salvo.linhas);
+        if (emDia === base) continue;
+        await repo.oss.salvar(emDia);
+        if (!plano.novaVersao.some((x) => x.fornecedor?.cnpj === o.fornecedor?.cnpj && x.fornecedor?.razaoSocial === o.fornecedor?.razaoSocial)) atualizadas += 1;
+      } catch (e) {
+        falhas.push(`${o.numero}: ${(e as Error).message}`);
+      }
+    }
+    if (arquivadas || novas || atualizadas) {
+      const partes = [
+        arquivadas ? `${arquivadas} OS ${arquivadas === 1 ? "arquivada" : "arquivadas"}` : "",
+        novas ? `${novas} ${novas === 1 ? "nova versão de OS criada, ativa" : "novas versões de OS criadas, ativas"}, para revisar e emitir` : "",
+        atualizadas ? `${atualizadas} OS ${atualizadas === 1 ? "ativa atualizada" : "ativas atualizadas"} com a EC` : "",
+      ].filter(Boolean);
+      toast(`${partes.join(" e ")}.`, "success");
+      usePendencias.getState().carregar(true);
+    }
+    if (falhas.length) {
+      toast(`A EC foi salva, mas não foi possível concluir nas OS: ${falhas.join("; ")}. Resolva na tela da OS.`, "danger");
+    }
+  }
+
   async function salvar(opcoes: { navegar?: boolean } = {}): Promise<Ec | null> {
     const navegar = opcoes.navegar ?? true;
     // O endereço do cliente, quando há, tem de estar completo (Marisa, 13/11/2026).
@@ -435,6 +560,29 @@ export function EcForm() {
     }
     const gravada = baseline ? (JSON.parse(baseline) as Ec) : null;
     const pendentes = pendentesDeRevisao(camposDaEc(ec!.linhas), camposDaEc(gravada?.linhas ?? []), jaRevisados);
+    /*
+     * AS OS QUE ESTA GRAVAÇÃO ALCANÇA (27/11/2026) — ver `domain/osAoSalvarEc`.
+     * O que vem de EXCLUSÃO de item já foi dito e aceito na hora de excluir. O
+     * que vem de ALTERAÇÃO em item de OS já emitida é perguntado aqui: a OS
+     * emitida é o documento que saiu, e só uma nova versão leva a mudança.
+     */
+    const planoOs = planoOsAoSalvarEc(gravada, ec!, ossData ?? []);
+    let reemitirEditadas = false;
+    if (planoOs.novaVersaoPorEdicao.length) {
+      const lista = planoOs.novaVersaoPorEdicao
+        .map(({ os, itens }) => `• “${os.numero}” — ${itens.join(", ")}`)
+        .join("\n");
+      const n = planoOs.novaVersaoPorEdicao.length;
+      reemitirEditadas = await confirmar({
+        titulo: n === 1 ? "A alteração alcança uma OS já emitida" : `A alteração alcança ${n} OS já emitidas`,
+        mensagem:
+          `${lista}\n\nGerar nova versão ${n === 1 ? "dessa OS" : "dessas OS"}? A emitida vai para o arquivo e a nova nasce ATIVA, ` +
+          "com todo o preenchimento preservado e os dados novos da EC, para revisar e emitir de novo. " +
+          "Sem isso, a OS emitida continua como saiu, diferente da EC.",
+        confirmarTexto: n === 1 ? "Salvar e gerar nova versão da OS" : "Salvar e gerar novas versões",
+        cancelarTexto: "Só salvar a EC",
+      });
+    }
     setSalvando(true);
     try {
       const linhas = pendentes.length ? aplicarNaEc(ec!.linhas, somenteMaiusculas(pendentes)) : ec!.linhas;
@@ -443,6 +591,11 @@ export function EcForm() {
         ...alvo,
         responsavel: alvo.responsavel || alvo.projeto.produtoraResponsavel,
       });
+      // A EC primeiro, as OS depois: se a EC não gravar, nenhuma OS é tocada.
+      await aplicarPlanoNasOs(salvo, {
+        arquivar: planoOs.arquivar,
+        novaVersao: [...planoOs.novaVersaoPorExclusao, ...(reemitirEditadas ? planoOs.novaVersaoPorEdicao.map((x) => x.os) : [])],
+      }, gravada?.linhas ?? null);
       // Versão que já está na pasta e acabou de mudar: o aviso diz o que vai
       // acontecer, para ninguém achar que a pasta foi atualizada.
       if (navegar && salvo.baixadaEm && verFinanceiro) {
@@ -486,9 +639,9 @@ export function EcForm() {
     }
   }
 
-  // As vistas da EC são SEÇÕES do painel da aba (24/11/2026), não cartões dentro dele.
   const rentabilidadeCard = verFinanceiro ? (
-    <SecaoPainel sangrado titulo="Rentabilidade por item">
+    <Card padded={false}>
+      <div className="p-5"><CardTitle>Rentabilidade por item</CardTitle></div>
       <RentabilidadeItens
         ec={ec}
         gastoPorLinha={gastoPorLinha}
@@ -496,11 +649,12 @@ export function EcForm() {
         onCustosInternos={(custosInternos) => setEc((e) => (e ? { ...e, custosInternos } : e))}
         onExportar={() => void gerarRentabilidadeExcel(ec, gastoPorLinha)}
       />
-    </SecaoPainel>
+    </Card>
   ) : null;
 
   const resumoCard = (
-    <SecaoPainel sangrado titulo="Resumo dos Custos">
+    <Card padded={false}>
+      <div className="p-5 pb-3"><CardTitle>Resumo dos Custos</CardTitle></div>
       <ResumoCustos
         t={t}
         honorarios={ec.honorarios}
@@ -512,7 +666,7 @@ export function EcForm() {
         onHonorariosRotulo={(honorariosRotulo) => upd({ honorariosRotulo })}
         onEncargosRotulo={(encargosRotulo) => upd({ encargosRotulo })}
       />
-    </SecaoPainel>
+    </Card>
   );
 
   const voltarUrl = ec.projetoId ? `/projetos/${ec.projetoId}?aba=ec` : "/projetos";
@@ -600,37 +754,42 @@ export function EcForm() {
       // Grudam com o cabeçalho: trocar de subaba no meio da lista de itens não
       // pode obrigar a voltar ao topo.
       // O segundo cabeçalho do projeto por cima das vistas da EC — ver EcDetail.
-      subabas={ec.projetoId ? <BarraProjeto projetoId={ec.projetoId} atual="ec" /> : undefined}
-      subabasDoPainel={<EcSubGuias atual={subaba} onChange={setSubaba} temResumo={verFinanceiro} temRentabilidade={verRentabilidade} />}
-      painelSemRecuo
-      // A conversa geral grava sozinha, fora do formulário — por isso só aparece
-      // depois que a EC existe, quando já há onde gravar. Vale para todas as
-      // vistas (custos, resumo, rentabilidade): o balão no canto do cabeçalho,
-      // como na leitura da EC (24/11/2026).
-      topAction={ec.id ? <ObservacoesGeraisEc ecId={ec.id} observacoes={ec.observacoes ?? []} usuarios={usuarios} /> : undefined}
+      subabas={
+        <>
+          {ec.projetoId && <BarraProjeto projetoId={ec.projetoId} atual="ec" />}
+          <EcSubGuias atual={subaba} onChange={setSubaba} temResumo={verFinanceiro} temRentabilidade={verRentabilidade} />
+        </>
+      }
     >
       {/* Pílula flutuante que salta entre as pendências desta EC. */}
       {subaba === "ec" && <NavegadorPendencias pendencias={pendenciasDaEc} />}
 
-      {verFinanceiro && subaba === "resumo" && <div>{resumoCard}</div>}
-      {verRentabilidade && subaba === "rentabilidade" && <div>{rentabilidadeCard}</div>}
+      {/* A conversa geral grava sozinha, fora do formulário — por isso só
+          aparece depois que a EC existe, quando já há onde gravar. Fica no alto
+          de todas as vistas (custos, resumo, rentabilidade), como conversa única. */}
+      {!!ec.id && (
+        <div className="mb-4">
+          <ObservacoesGeraisEc ecId={ec.id} observacoes={ec.observacoes ?? []} usuarios={usuarios} />
+        </div>
+      )}
+
+      {verFinanceiro && subaba === "resumo" && <div className="space-y-4">{resumoCard}</div>}
+      {verRentabilidade && subaba === "rentabilidade" && <div className="space-y-4">{rentabilidadeCard}</div>}
 
       {subaba === "ec" && (
-      <div>
+      <div className="space-y-4">
         {/* Cliente e Projeto só aparecem em EC avulsa; dentro de um Projeto os dados
             ficam na aba "Dados Gerais" e não são reeditados aqui. */}
         {!temProjeto && (
         <>
         {/* Cliente */}
-        <SecaoPainel
-          titulo="Cliente"
-          acoes={
-            <Button variant="secondary" size="sm" icon={<IcSearch width={15} height={15} />} onClick={consultar} disabled={cnpjLoading || !flags.consultaCnpj}>
+        <Card>
+          <CardTitle action={
+            <Button variant="soft" size="sm" icon={<IcSearch width={15} height={15} />} onClick={consultar} disabled={cnpjLoading || !flags.consultaCnpj}>
               {cnpjLoading ? "Consultando…" : "Consultar CNPJ"}
             </Button>
-          }
-        >
-          {cnpjMsg && <AvisoEmLinha tom="info" className="mb-3">{cnpjMsg}</AvisoEmLinha>}
+          }>Cliente</CardTitle>
+          {cnpjMsg && <div className="mb-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{cnpjMsg}</div>}
           <div className="grid md:grid-cols-2 gap-4">
             <Field label="CNPJ/CPF"><Input value={ec.cliente.cnpjCpf} onChange={(e) => updCli({ cnpjCpf: maskCpfCnpjInput(e.target.value) })} inputMode="numeric" placeholder="00.000.000/0000-00" /></Field>
             <Field label="Cliente (nome)"><Input formato="titulo" sugestoes={sugestoes.valores.clienteNome} value={ec.cliente.nome} onChange={(e) => updCli({ nome: e.target.value })} /></Field>
@@ -641,10 +800,11 @@ export function EcForm() {
             <Field label="Representante"><Input formato="titulo" sugestoes={sugestoes.valores.representante} value={ec.cliente.representante.nome} onChange={(e) => updCli({ representante: { ...ec.cliente.representante, nome: e.target.value } })} /></Field>
             <Field label="E-mail do representante"><Input sugestoes={sugestoes.valores.representanteEmail} value={ec.cliente.representante.email} onChange={(e) => updCli({ representante: { ...ec.cliente.representante, email: e.target.value } })} /></Field>
           </div>
-        </SecaoPainel>
+        </Card>
 
         {/* Projeto */}
-        <SecaoPainel titulo="Projeto">
+        <Card>
+          <CardTitle>Projeto</CardTitle>
           <div className="grid md:grid-cols-2 gap-4">
             <Field label="Título do evento" className="md:col-span-2"><Input sugestoes={sugestoes.valores.nomeProjeto} value={ec.projeto.titulo} onChange={(e) => updProj({ titulo: e.target.value })} /></Field>
             <Field label="Local"><Input formato="titulo" sugestoes={sugestoes.valores.local} value={ec.projeto.local} onChange={(e) => updProj({ local: e.target.value })} /></Field>
@@ -663,16 +823,17 @@ export function EcForm() {
             <Field label="Horário"><Input sugestoes={sugestoes.valores.horario} value={ec.projeto.horario} onChange={(e) => updProj({ horario: e.target.value })} placeholder="08h às 18h" /></Field>
             <Field label="Roteiro" className="md:col-span-2"><Textarea value={ec.projeto.roteiro} onChange={(e) => updProj({ roteiro: e.target.value })} /></Field>
           </div>
-        </SecaoPainel>
+        </Card>
         </>
         )}
 
         {/* Estimativa de custos — grupos e itens com arrastar/soltar e colapso */}
-        <SecaoPainel
-          sangrado
-          titulo="Estimativa de custos"
-          descricao="Arraste pela alça para reordenar grupos e itens (inclusive entre grupos). Clique na seta para expandir/retrair."
-        >
+        <Card padded={false}>
+          <div className="p-5 pb-3">
+            <CardTitle hint="Arraste pela alça para reordenar grupos e itens (inclusive entre grupos). Clique na seta para expandir/retrair.">
+              Estimativa de custos
+            </CardTitle>
+          </div>
           <div data-tour="ec-grupos" className="px-5 pb-5">
             <EcGrupos
               linhas={ec.linhas}
@@ -682,11 +843,12 @@ export function EcForm() {
               usuarios={usuarios}
               sugestoes={sugestoes}
               pendenciasPorLinha={pendenciasPorLinha}
-              onFornecedorCadastrado={() => void reloadForn()}
+              onValidarFornecedor={validarFornecedor}
               modalidade={modalidadeAtual}
+              oss={ossData ?? undefined}
             />
           </div>
-        </SecaoPainel>
+        </Card>
 
         {/* Totais (Resumo dos Custos) permanece como último bloco da guia geral da EC — só financeiro */}
         {verFinanceiro && resumoCard}
@@ -720,7 +882,7 @@ function TaxaEditor({ cfg, onChange, comMinimo = false }: { cfg: TaxaConfig; onC
   return (
     <div className="inline-flex items-center gap-1.5 flex-wrap">
       <Select
-        className="h-8! w-[68px]! px-2! text-xs!"
+        className="!h-8 !w-[68px] !px-2 !text-[12px]"
         value={cfg.modo}
         onChange={(e) => {
           const modo = e.target.value as TaxaConfig["modo"];
@@ -734,20 +896,20 @@ function TaxaEditor({ cfg, onChange, comMinimo = false }: { cfg: TaxaConfig; onC
         <>
           <div className="relative">
             <NumberInput
-              className="h-8! w-24! px-2! pr-6! text-xs! text-right"
+              className="!h-8 !w-24 !px-2 !pr-6 !text-[12px] text-right"
               min={0}
               max={100}
               step={0.01}
               value={Math.round(limitarPercentual(cfg.valor || 0) * 10000) / 100}
               onValue={(v) => onChange({ ...cfg, modo: "percentual", valor: limitarPercentual((v || 0) / 100) })}
             />
-            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-ink-3">%</span>
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[12px] text-ink-3">%</span>
           </div>
           {comMinimo && (
-            <label className="inline-flex items-center gap-1.5 text-2xs text-ink-3">
+            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3">
               mín.
               <CurrencyInput
-                className="h-8! w-28! px-2! text-xs!"
+                className="!h-8 !w-28 !px-2 !text-[12px]"
                 value={cfg.minimo || 0}
                 onValue={(v) => onChange({ ...cfg, minimo: v })}
                 title="Taxa mínima: quando o percentual render menos que este valor, cobra-se o mínimo"
@@ -756,7 +918,7 @@ function TaxaEditor({ cfg, onChange, comMinimo = false }: { cfg: TaxaConfig; onC
           )}
         </>
       ) : (
-        <CurrencyInput className="h-8! w-32! px-2! text-xs!" value={cfg.valor || 0} onValue={(v) => onChange({ ...cfg, modo: "fixo", valor: v })} />
+        <CurrencyInput className="!h-8 !w-32 !px-2 !text-[12px]" value={cfg.valor || 0} onValue={(v) => onChange({ ...cfg, modo: "fixo", valor: v })} />
       )}
     </div>
   );
@@ -785,16 +947,16 @@ function ResumoCustos({
   onEncargosRotulo: (v: string) => void;
 }) {
   const rotuloClasse =
-    "font-semibold text-ink bg-transparent outline-hidden border-b border-dashed border-transparent hover:border-border focus:border-primary-dark min-w-0 flex-1 mr-2";
+    "font-semibold text-ink bg-transparent outline-none border-b border-dashed border-transparent hover:border-border focus:border-primary-dark min-w-0 flex-1 mr-2";
   const subTotalCliente = Math.round((t.somaCliente + t.honorariosCliente) * 100) / 100;
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto md:overflow-visible">
       <table className="w-full text-sm border-t border-border">
         <thead>
-          <tr className="text-left bg-muted/40 border-b border-border">
-            <th className="px-4 py-2 text-xs font-semibold text-muted-foreground">Descrição</th>
-            <th className="px-4 py-2 text-right text-xs font-semibold text-muted-foreground">Pólobh</th>
-            <th className="px-4 py-2 text-right text-xs font-semibold text-muted-foreground">Cliente</th>
+          <tr className="text-left bg-[#FAFAFB] border-b border-border">
+            <th className={cx("px-4 py-2 bg-[#FAFAFB] text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Descrição</th>
+            <th className={cx("px-4 py-2 bg-[#FAFAFB] text-right text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Pólobh</th>
+            <th className={cx("px-4 py-2 bg-[#FAFAFB] text-right text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Cliente</th>
           </tr>
         </thead>
         <tbody>
@@ -805,10 +967,10 @@ function ResumoCustos({
                 <input className={rotuloClasse} value={honorariosRotulo ?? ""} placeholder={ROTULO_HONORARIOS_PADRAO} onChange={(e) => onHonorariosRotulo(e.target.value)} title="Rótulo editável — aparece também na planilha" />
                 <TaxaEditor cfg={honorarios} onChange={onHonorarios} comMinimo />
               </div>
-              <p className="mt-1 text-2xs text-ink-3">{rotuloTaxa(honorarios, t.honorariosMinimoAplicado)}</p>
+              <p className="mt-1 text-[11.5px] text-ink-3">{rotuloTaxa(honorarios, t.honorariosMinimoAplicado)}</p>
             </td>
-            <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.honorariosPolobh)}</td>
-            <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.honorariosCliente)}</td>
+            <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.honorariosPolobh)}</td>
+            <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.honorariosCliente)}</td>
           </tr>
           <tr className="border-b border-border-soft">
             <td className="px-4 py-2.5">
@@ -817,16 +979,16 @@ function ResumoCustos({
                 <TaxaEditor cfg={encargos} onChange={onEncargos} />
               </div>
             </td>
-            <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.encargos)}</td>
+            <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.encargos)}</td>
             <td className="px-4 py-2.5 text-right text-ink-3">—</td>
           </tr>
           <ResumoLinha desc="Sub-total" polobh={t.subTotalPolobh} cliente={subTotalCliente} strong />
           <tr className="bg-primary-soft">
             <td className="px-4 py-3 font-bold text-ink">Valor Total Bruto (Custo Total do Projeto)</td>
-            <td className="px-4 py-3 text-right font-bold text-brand-forte whitespace-nowrap" colSpan={2}>{brl(t.valorTotalBruto)}</td>
+            <td className="px-4 py-3 text-right font-display font-bold text-primary-dark whitespace-nowrap" colSpan={2}>{brl(t.valorTotalBruto)}</td>
           </tr>
           <tr>
-            <td className="px-4 pt-3 pb-1 text-2xs font-bold italic text-ink-3" colSpan={3}>Sendo:</td>
+            <td className="px-4 pt-3 pb-1 text-[11.5px] font-bold italic text-ink-3" colSpan={3}>Sendo:</td>
           </tr>
           <ResumoLinha desc="Faturamento Pólobh — NF Pólobh × Cliente" polobh={t.faturamentoPolobh} colSpanValor />
           <ResumoLinha desc="Faturamento Terceiros — NF's Terceiros × Cliente" polobh={t.faturamentoTerceiros} colSpanValor />
@@ -854,11 +1016,11 @@ function ResumoLinha({
     <tr className="border-b border-border-soft">
       <td className={cx("px-4 py-2.5", strong ? "font-bold text-ink" : "font-semibold text-ink")}>{desc}</td>
       {colSpanValor ? (
-        <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink" colSpan={2}>{brl(polobh)}</td>
+        <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink" colSpan={2}>{brl(polobh)}</td>
       ) : (
         <>
-          <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink">{brl(polobh)}</td>
-          <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink">{cliente === undefined ? "" : brl(cliente)}</td>
+          <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink">{brl(polobh)}</td>
+          <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink">{cliente === undefined ? "" : brl(cliente)}</td>
         </>
       )}
     </tr>

@@ -11,14 +11,8 @@ export function Login() {
   const [erro, setErro] = useState("");
   const [entrando, setEntrando] = useState(false);
   /**
-   * "ESQUECEU A SENHA?" (15/09/2026).
-   *
-   * Até aqui, quem esquecia a senha abria um chamado no Help Desk e esperava um
-   * convite novo — e o resultado prático era a senha do primeiro dia valendo
-   * para sempre: ninguém abre chamado para trocar de senha.
-   *
-   * O aviso de envio é o MESMO tenha o e-mail cadastro ou não. Dizer "este
-   * e-mail não existe" entregaria quem trabalha na casa a quem perguntasse.
+   * "Esqueceu a sua senha?" — manda o link por e-mail. O aviso é o MESMO tenha o e-mail cadastro
+   * ou não: dizer "este e-mail não existe" entregaria quem trabalha na casa.
    */
   const pedirRedefinicao = useAuth((s) => s.pedirRedefinicaoSenha);
   const [enviandoLink, setEnviandoLink] = useState(false);

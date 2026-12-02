@@ -110,9 +110,10 @@ describe("qual modelo o projeto usa", () => {
     expect(modeloDoContrato("Corporativo")).toBe("Corporativo");
   });
 
-  it("a escolha gravada na OS vence a modalidade do projeto", () => {
-    const c = montarContrato(os({ contrato: { ...os().contrato, modelo: "Cultural" } }), ctx());
-    expect(c.modelo).toBe("Cultural");
+  it("o modelo é sempre o da modalidade do projeto: escolha antiga gravada na OS não vale mais", () => {
+    const base = os();
+    const c = montarContrato(os({ contrato: { ...base.contrato, modelo: base.projeto.modalidade === "Cultural" ? "Corporativo" : "Cultural" } }), ctx());
+    expect(c.modelo).toBe(modeloDoContrato(base.projeto.modalidade));
   });
 });
 
@@ -264,6 +265,17 @@ describe("a Cláusula Primeira", () => {
     const id = "**FESTIVAL DE INVERNO - LEI FEDERAL DE INCENTIVO À CULTURA (ROUANET) - PRONAC 26 1234**";
     expect(t).toContain(id);
     expect(t.indexOf(id)).toBeGreaterThan(t.indexOf("- **Valor Total a Pagar"));
+  });
+
+  it("a forma de pagamento escolhida no faturamento vai ao contrato, e o texto do contrato vira o prazo", () => {
+    const base = os();
+    const t = textoDe(montarContrato(os({ financeiro: { ...base.financeiro, meioPagamento: "Boleto bancário" } }), ctx()));
+    expect(t).toContain("**Forma de Pagamento:** Boleto bancário");
+    expect(t).toContain("**Prazo de Pagamento:** À vista, no ato da emissão da nota fiscal");
+    // Sem a opção escolhida, o contrato sai como sempre saiu.
+    const antigo = textoDe(montarContrato(base, ctx()));
+    expect(antigo).toContain("**Forma de Pagamento:** À vista, no ato da emissão da nota fiscal");
+    expect(antigo).not.toContain("Prazo de Pagamento");
   });
 
   it("Valores e forma de pagamento: total em negrito, forma com o rótulo em negrito e as observações gerais", () => {

@@ -33,13 +33,16 @@ export function CardTitle({
   children,
   hint,
   action,
+  className,
 }: {
   children: ReactNode;
   hint?: ReactNode;
   action?: ReactNode;
+  /** Ajuste de espaço para quem monta o próprio topo (ex.: `!mb-0` num topo fixo de lista). */
+  className?: string;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 mb-4">
+    <div className={cx("flex items-start justify-between gap-3 mb-4", className)}>
       <div className="min-w-0">
         <h3 className="text-base font-bold text-foreground">{children}</h3>
         {hint && <p className="text-xs text-muted-foreground mt-0.5">{hint}</p>}

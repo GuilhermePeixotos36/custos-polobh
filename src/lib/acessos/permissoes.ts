@@ -1,11 +1,8 @@
-/**
- * Regras puras das permissões por grupo (padrão de Acessos LSPRO). Nada aqui lê banco nem React:
- * o store de autenticação, a guarda de rota e a matriz do grupo só chamam estas funções, e é por
- * isso que dá para testá-las sem montar tela.
- */
-import {
-  ACOES_PADRAO, CATALOGO, RECURSO_POR_PERMISSAO, ROTULO_ACAO, type ModuloAcesso, type TelaAcesso,
-} from "@/config/acessos/catalogo";
+//
+// Regras puras das permissões por grupo. Nada aqui lê banco nem React: o provider
+// (`usePermissoes.tsx`) e a matriz do grupo só chamam estas funções, e é por isso que dá para
+// testá-las sem montar tela.
+import { ACOES_PADRAO, CATALOGO, ROTULO_ACAO, type ModuloAcesso, type TelaAcesso } from "@/config/acessos/catalogo";
 
 /** Uma permissão gravada: tela + ação, em colunas separadas no banco. */
 export type Permissao = { tela: string; acao: string };
@@ -25,19 +22,6 @@ export function moduloPorChaveDeTela(chave: string): ModuloAcesso | undefined {
 /** Todas as ações que a tela tem: as padrão que ela declara e as extras. */
 export function acoesDaTela(tela: TelaAcesso): string[] {
   return [...tela.acoes, ...(tela.extras ?? []).map((extra) => extra.chave)];
-}
-
-/** Rótulo de uma ação da tela (padrão ou extra), para os nomes acessíveis da matriz. */
-export function rotuloDaAcao(tela: TelaAcesso, acao: string): string {
-  if ((ACOES_PADRAO as readonly string[]).includes(acao)) return ROTULO_ACAO[acao as keyof typeof ROTULO_ACAO];
-  return tela.extras?.find((e) => e.chave === acao)?.rotulo ?? acao;
-}
-
-/** A ação escreve? Ver não; extra com `escrita: false` também não. */
-export function acaoEscreve(tela: TelaAcesso, acao: string): boolean {
-  if (acao === "ver") return false;
-  const extra = tela.extras?.find((e) => e.chave === acao);
-  return extra ? extra.escrita !== false : true;
 }
 
 /** Toda chave `tela|acao` que o catálogo permite — o que o banco nunca valida por conta própria. */
@@ -61,7 +45,7 @@ const casaRota = (prefixo: string, rota: string) => rota === prefixo || rota.sta
 /**
  * As telas que cobrem a rota, pelo prefixo MAIS LONGO que casa (rota filha cai na tela da mãe).
  * Mais de uma só quando o catálogo põe duas telas na mesma rota (`/acessos`: usuários e grupos).
- * Sem nenhuma, a rota é livre (a página inicial, que só redireciona).
+ * Sem nenhuma, a rota é livre (página inicial/hub) — o teste do catálogo lista as livres.
  */
 export function telasDaRota(rota?: string): TelaAcesso[] {
   if (!rota) return [];
@@ -77,32 +61,29 @@ export function telasDaRota(rota?: string): TelaAcesso[] {
   return achadas;
 }
 
-/** Rota fora do catálogo é de todo usuário ativo; as demais pedem `ver` em alguma tela dela. */
+export const telaDaRota = (rota?: string): TelaAcesso | undefined => telasDaRota(rota)[0];
+
+/** Rota fora do catálogo (o hub) é de todo usuário ativo; as demais pedem `ver` em alguma tela dela. */
 export function podeVerRota(permissoes: readonly Permissao[], rota?: string): boolean {
   const telas = telasDaRota(rota);
   if (telas.length === 0) return true;
   return telas.some((tela) => pode(permissoes, tela.chave, "ver"));
 }
 
-/** A tela tem alguma ação que escreve — é isto que separa "somente leitura" de quem pode mexer. */
+/** A tela tem alguma ação além de ver — é isto que separa "somente leitura" de quem pode mexer. */
 export function temEscrita(permissoes: readonly Permissao[], tela: string): boolean {
-  const definicao = telaPorChave(tela);
-  if (!definicao) return false;
-  return permissoes.some((p) => p.tela === tela && acaoEscreve(definicao, p.acao));
+  return permissoes.some((p) => p.tela === tela && p.acao !== "ver");
 }
 
-/**
- * Vê a rota e não tem escrita em nenhuma das telas dela. Rota livre nunca é só leitura, e tela
- * que no catálogo só tem "Ver" (Configurações, Logs, Guia) também não: lá, ver é usar.
- */
+/** Vê a rota e não tem escrita em nenhuma das telas dela. Rota livre nunca é só leitura. */
 export function somenteLeitura(permissoes: readonly Permissao[], rota?: string): boolean {
-  const telas = telasDaRota(rota).filter((tela) => acoesDaTela(tela).some((acao) => acaoEscreve(tela, acao)));
+  const telas = telasDaRota(rota);
   if (telas.length === 0) return false;
   if (!telas.some((tela) => pode(permissoes, tela.chave, "ver"))) return false;
   return !telas.some((tela) => temEscrita(permissoes, tela.chave));
 }
 
-/** O módulo aparece se o grupo vê ao menos uma das telas dele. */
+/** O módulo aparece (seletor, hub) se o grupo vê ao menos uma das telas dele. */
 export function moduloVisivel(permissoes: readonly Permissao[], moduloId: string): boolean {
   const modulo = CATALOGO.find((m) => m.id === moduloId);
   return !!modulo && modulo.telas.some((tela) => pode(permissoes, tela.chave, "ver"));
@@ -130,7 +111,7 @@ export function alternarAcao(permissoes: readonly Permissao[], tela: string, aca
 
 /**
  * Interruptor "Acesso ao módulo". Desligar tira todas as permissões do módulo; ligar não concede
- * nada sozinho (o bloco só abre a tabela).
+ * nada sozinho (o bloco só abre a tabela) — quem decide o que cada tela pode é a matriz.
  */
 export function alternarModulo(permissoes: readonly Permissao[], moduloId: string, ligado: boolean): Permissao[] {
   if (ligado) return [...permissoes];
@@ -199,24 +180,4 @@ export function colunasDoModulo(modulo: ModuloAcesso): { chave: string; rotulo: 
     ...ACOES_PADRAO.map((acao) => ({ chave: acao as string, rotulo: ROTULO_ACAO[acao] })),
     ...[...extras].map(([chave, rotulo]) => ({ chave, rotulo })),
   ];
-}
-
-// --- Ponte com os recursos antigos (`Recurso`, src/store/auth.ts) ---------------------------------
-
-/** Os recursos antigos que as permissões do grupo liberam (o que `useAuth().pode` confere). */
-export function recursosDasPermissoes(permissoes: readonly Permissao[]): string[] {
-  const tem = new Set(permissoes.map(chaveDe));
-  return RECURSO_POR_PERMISSAO.filter((m) => tem.has(`${m.tela}|${m.acao}`)).map((m) => m.recurso);
-}
-
-/**
- * Modo de compatibilidade (banco ainda sem a migration): as permissões equivalentes aos recursos
- * da área antiga, para a faixa "Somente leitura" e os portões por tela funcionarem igual. As telas
- * de Acessos ficam de fora — sem o banco novo elas só mostram o aviso.
- */
-export function permissoesDosRecursos(recursos: readonly string[]): Permissao[] {
-  const tem = new Set(recursos);
-  return RECURSO_POR_PERMISSAO
-    .filter((m) => tem.has(m.recurso) && !m.tela.startsWith("acessos."))
-    .map((m) => ({ tela: m.tela, acao: m.acao }));
 }

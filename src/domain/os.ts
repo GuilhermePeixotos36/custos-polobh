@@ -9,7 +9,7 @@
  * na ordem em que os itens aparecem na EC — a mesma ordem da planilha, para
  * quem lê os dois lados não precisar reconciliar nada.
  */
-import { modeloDoContrato } from "@/domain/contratoModelo";
+import { modeloDaOs } from "@/domain/contratoModelo";
 import { osEmitida } from "@/domain/faseOs";
 import type { CampoInfraestrutura, CampoLogistica, Ec, EcLinha, Fornecedor, ItemExtraOs, Os, StatusOs } from "@/data/types";
 
@@ -134,9 +134,11 @@ export function itensDoBloco<C extends string>(
 
 /** O que sai no documento e na planilha: tudo o que não foi marcado como "não se aplica". */
 export function itensParaDocumento<C extends string>(
-  bloco: (Record<C, string> & BlocoOpcional & { extras?: ItemExtraOs[]; ordem?: string[] }) | undefined,
+  bloco: (Record<C, string> & BlocoOpcional & { extras?: ItemExtraOs[]; ordem?: string[]; naoSeAplica?: boolean }) | undefined,
   campos: readonly { campo: C; rotulo: string }[]
 ): { rotulo: string; valor: string }[] {
+  // O bloco inteiro marcado como "não se aplica" não manda item nenhum ao documento.
+  if (bloco?.naoSeAplica) return [];
   return itensDoBloco(bloco as { naoAplicaveis?: readonly C[]; extras?: ItemExtraOs[]; ordem?: string[] } | undefined, campos, (c) => bloco?.[c] ?? "")
     .filter((i) => !i.naoSeAplica)
     .map(({ rotulo, valor }) => ({ rotulo, valor }));
@@ -164,6 +166,12 @@ export function alternarNaoSeAplica<B extends BlocoOpcional>(bloco: B, campo: Ca
  * pedem emissão na EC.
  */
 const CONTRATO_A_EMITIR: StatusOs[] = ["Emitir", "Emitir Nova Versão"];
+/**
+ * "OK" na coluna Contrato é contrato EMITIDO (27/11/2026): a OS fecha a coluna
+ * quando o PDF vai para a pasta, como já fazia com a coluna OS. O item continua
+ * sendo de contrato — só não está mais pedindo emissão.
+ */
+const COM_CONTRATO: StatusOs[] = [...CONTRATO_A_EMITIR, "OK"];
 
 /**
  * Esta OS tem contrato?
@@ -181,12 +189,72 @@ const CONTRATO_A_EMITIR: StatusOs[] = ["Emitir", "Emitir Nova Versão"];
  */
 /** Os itens DESTA OS que a EC marcou para contrato — se nenhum, todos os da OS (contrato preenchido à mão). */
 export function idsLinhasDoContrato(os: Pick<Os, "ecLinhaIds">, linhas: Pick<EcLinha, "id" | "contratoStatus">[]): string[] {
-  const marcadas = linhas.filter((l) => os.ecLinhaIds.includes(l.id) && CONTRATO_A_EMITIR.includes(l.contratoStatus)).map((l) => l.id);
+  const marcadas = linhas.filter((l) => os.ecLinhaIds.includes(l.id) && COM_CONTRATO.includes(l.contratoStatus)).map((l) => l.id);
   return marcadas.length ? marcadas : os.ecLinhaIds;
 }
 
+/** Os itens desta OS que ainda PEDEM emissão de contrato na EC — os que a emissão fecha em "OK". */
+export function idsLinhasPedindoContrato(os: Pick<Os, "ecLinhaIds">, linhas: Pick<EcLinha, "id" | "contratoStatus">[]): string[] {
+  return linhas.filter((l) => os.ecLinhaIds.includes(l.id) && CONTRATO_A_EMITIR.includes(l.contratoStatus)).map((l) => l.id);
+}
+
+/**
+ * O que a OS NOVA herda do contrato da OS que ela substitui (27/11/2026): a
+ * versão emitida, a impressão do conteúdo e o histórico. Sem isso o contrato da
+ * OS nova recomeçava na (01) — e, com o mesmo nome de arquivo da (01) antiga, o
+ * PDF novo nem era salvo na pasta. O preenchimento do contrato não vem junto:
+ * a OS criada pela EC nasce em branco, como sempre.
+ */
+export function historicoDoContrato(anterior: Pick<Os, "contrato"> | undefined): Partial<Os["contrato"]> {
+  const c = anterior?.contrato;
+  if (!c?.versaoEmitida) return {};
+  return {
+    versaoEmitida: c.versaoEmitida,
+    impressaoEmitida: c.impressaoEmitida,
+    emitidoEm: c.emitidoEm,
+    emitidoPor: c.emitidoPor,
+    ...(c.emissoes?.length ? { emissoes: c.emissoes } : {}),
+  };
+}
+
 export function temContrato(os: Pick<Os, "contrato">, linhas: Pick<EcLinha, "contratoStatus">[]): boolean {
-  return linhas.some((l) => CONTRATO_A_EMITIR.includes(l.contratoStatus)) || contratoPreenchido(os.contrato);
+  // Dispensado pela própria OS: não há contrato, mesmo com o bloco já digitado.
+  if (os.contrato.naoSeAplica) return false;
+  return linhas.some((l) => COM_CONTRATO.includes(l.contratoStatus)) || contratoPreenchido(os.contrato) || !!os.contrato.versaoEmitida;
+}
+
+/** A EC pede contrato para algum item desta OS? */
+export function ecPedeContrato(linhas: Pick<EcLinha, "contratoStatus">[]): boolean {
+  return linhas.some((l) => CONTRATO_A_EMITIR.includes(l.contratoStatus));
+}
+
+/**
+ * O "Não se aplica" do contrato foi ligado na OS e AINDA NÃO chegou à EC
+ * (27/11/2026).
+ *
+ * É o intervalo entre marcar e salvar: a OS já diz que não há contrato, e a EC
+ * ainda diz "Emitir". Ao salvar, a OS leva a coluna Contrato dos seus itens
+ * para "Não se Aplica" — na mesma EC, sem gerar versão nova: status não é
+ * conteúdo do documento.
+ */
+export function dispensaDeContratoPendente(
+  os: Pick<Os, "contrato">,
+  linhas: Pick<EcLinha, "contratoStatus">[]
+): boolean {
+  return !!os.contrato.naoSeAplica && ecPedeContrato(linhas);
+}
+
+/**
+ * A EC voltou a pedir contrato depois de a OS tê-lo dispensado: vale a EC, e a
+ * marca da OS é desfeita. Só faz sentido para a OS como está GRAVADA — no
+ * formulário, marca ligada com a EC pedindo contrato é a dispensa a salvar.
+ */
+export function comContratoReativadoPelaEc<T extends Pick<Os, "contrato">>(
+  os: T,
+  linhas: Pick<EcLinha, "contratoStatus">[]
+): T {
+  if (!os.contrato.naoSeAplica || !ecPedeContrato(linhas)) return os;
+  return { ...os, contrato: { ...os.contrato, naoSeAplica: undefined } };
 }
 
 /**
@@ -262,11 +330,10 @@ export function exigeNovaVersaoPorFornecedor(
  * Projeto corporativo não tem lei de incentivo: "Nome do Projeto Incentivado"
  * e "Lei de Incentivo à Cultura" não podem aparecer na OS dele (tela, PDF e
  * planilha), nem o objeto do contrato pode falar em projeto aprovado por lei.
- * Segue o modelo do contrato — Cultural pela modalidade do projeto, ou porque
- * alguém escolheu o modelo Cultural num corporativo com item incentivado.
+ * Segue o modelo do contrato, que é o da modalidade do projeto (ver `modeloDaOs`).
  */
 export function osIncentivada(os: Pick<Os, "projeto" | "contrato">): boolean {
-  return (os.contrato?.modelo || modeloDoContrato(os.projeto?.modalidade ?? "")) === "Cultural";
+  return modeloDaOs(os) === "Cultural";
 }
 
 /** Os três dados do projeto incentivado (Nome, Código e Lei). */

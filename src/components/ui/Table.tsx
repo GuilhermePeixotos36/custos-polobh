@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { cx } from "@/lib/format";
 
 /**
@@ -20,6 +20,49 @@ export function Table({ children, className }: { children: ReactNode; className?
     </div>
   );
 }
+
+/** Um topo fixo por vez na tela — um observador basta. */
+let observadorTopoLista: ResizeObserver | null = null;
+
+/**
+ * O TOPO DA LISTA QUE FICA CONGELADO (27/11/2026): título do card, filtros e a barra de ações em
+ * lote. Gruda logo abaixo do cabeçalho da página, e os nomes das colunas (`Th`) grudam logo abaixo
+ * dele — a altura é publicada em `--altura-topo-lista`, que o `Th` soma ao próprio `top`. Só da
+ * tela média para cima; ao sair de cena a variável volta a zero.
+ */
+export function TopoFixoDaLista({ children, className }: { children: ReactNode; className?: string }) {
+  const medir = useCallback((node: HTMLDivElement | null) => {
+    const raiz = document.documentElement;
+    observadorTopoLista?.disconnect();
+    observadorTopoLista = null;
+    if (!node) {
+      raiz.style.setProperty("--altura-topo-lista", "0px");
+      return;
+    }
+    const publicar = () => raiz.style.setProperty("--altura-topo-lista", `${Math.round(node.getBoundingClientRect().height)}px`);
+    publicar();
+    observadorTopoLista = new ResizeObserver(publicar);
+    observadorTopoLista.observe(node);
+  }, []);
+  return (
+    <div
+      ref={medir}
+      className={cx(
+        "bg-card rounded-t-xl md:sticky md:top-[calc(var(--altura-topnav)+var(--altura-cabecalho))] md:z-[11]",
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * O GRUDE DO CABEÇALHO, para as tabelas e grades escritas à mão (27/11/2026) — Resumo dos Custos,
+ * Rentabilidade, cronograma da OS. Mesma regra do `Th`. Quem usa dá FUNDO à própria célula.
+ */
+export const GRUDE_CABECALHO =
+  "md:sticky md:top-[calc(var(--altura-topnav)+var(--altura-cabecalho)+var(--altura-topo-lista,0px))] md:z-10";
 
 export function THead({ children }: { children: ReactNode }) {
   return (
@@ -70,7 +113,7 @@ export function Th({
         // No celular a tabela rola de lado dentro do próprio contêiner, e o `sticky` passava a
         // contar a partir DELE: o cabeçalho descia 150px e cobria as linhas (12/10/2026). Grudar
         // só vale da tela média para cima, onde a tabela não tem rolagem própria.
-        grudado && "md:sticky md:top-[calc(var(--altura-topnav)+var(--altura-cabecalho))] md:z-10",
+        grudado && "md:sticky md:top-[calc(var(--altura-topnav)+var(--altura-cabecalho)+var(--altura-topo-lista,0px))] md:z-10",
         align === "right" && "text-right",
         align === "center" && "text-center",
         className

@@ -1,13 +1,13 @@
 /**
- * Os ITENS da OS nas listagens — o "olhinho" ao lado do nome.
+ * Coluna dos ITENS da OS nas listagens — o "olhinho" ao lado do número.
  *
  * A OS consolida vários itens da EC, e saber quais é justamente o que faltava
  * na lista: para descobrir era preciso abrir OS por OS. Escrever os nomes na
  * própria linha resolveria e criaria outro problema — uma OS com oito itens
  * esticaria a linha e desalinharia a tabela inteira.
  *
- * Então o conteúdo fica guardado atrás de um ícone, no canto direito da célula
- * do nome (ver `BotaoItensOs`). Passar o mouse já
+ * Então o conteúdo fica guardado atrás de um ícone, numa coluna estreita e SEM
+ * cabeçalho (ela não é um dado da tabela, é um atalho). Passar o mouse já
  * mostra; clicar PRENDE a caixinha aberta, para dar tempo de ler uma lista
  * longa, mover o mouse até ela e usar no toque, onde não existe "passar o
  * mouse". Esc ou clique fora fecham.
@@ -17,25 +17,37 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Th, Td } from "@/components/ui";
 import { IcList } from "@/components/icons";
 import { cx } from "@/lib/format";
 import type { ItemDaOs } from "@/domain/os";
+
+/** Coluna estreita: cabe o ícone, sem roubar espaço do número da OS. */
+const LARGURA = "w-[40px] min-w-[40px] px-1";
 
 /** Largura da caixinha e folga que ela guarda das bordas da janela. */
 const LARGURA_CAIXA = 260;
 const MARGEM = 8;
 
 /**
- * O "olhinho" dos itens, dentro da célula do NOME da OS, no canto direito (24/11/2026).
- *
- * Antes ele tinha uma coluna estreita só sua, sem rótulo no cabeçalho — a única coluna da
- * tabela que não dizia o que era, e que com o filtro por coluna ficaria a única sem ordenar nem
- * filtrar. Na célula do nome ele fica junto do que descreve (os itens DESTA OS), a tabela perde
- * uma coluna e o nome continua começando sempre no mesmo lugar.
+ * Cabeçalho vazio de propósito: a coluna é um atalho, não um dado — dar-lhe um
+ * rótulo ("Itens") sugeriria que dá para ordenar por ele. O texto existe só
+ * para o leitor de tela.
  */
-export function BotaoItensOs({ itens }: { itens: ItemDaOs[] }) {
-  if (itens.length === 0) return null;
-  return <BotaoItens itens={itens} />;
+export function ThItensOs({ className }: { className?: string }) {
+  return (
+    <Th align="center" className={cx(LARGURA, className)}>
+      <span className="sr-only">Itens da OS</span>
+    </Th>
+  );
+}
+
+export function TdItensOs({ itens, className }: { itens: ItemDaOs[]; className?: string }) {
+  return (
+    <Td align="center" className={cx(LARGURA, className)}>
+      {itens.length > 0 && <BotaoItens itens={itens} />}
+    </Td>
+  );
 }
 
 function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
@@ -130,7 +142,7 @@ function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
         title={rotulo}
         className={cx(
           "inline-flex h-7 w-7 items-center justify-center rounded-btn transition-colors",
-          aberto ? "bg-primary-soft text-brand-forte" : "text-ink-3 hover:text-brand-forte hover:bg-muted"
+          aberto ? "bg-primary-soft text-primary-dark" : "text-ink-3 hover:text-primary-dark hover:bg-[#F1F2F5]"
         )}
       >
         <IcList width={15} height={15} />
@@ -147,7 +159,7 @@ function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
             onMouseLeave={fecharComCarencia}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-3 py-2 border-b border-border-soft text-xs font-semibold text-muted-foreground">
+            <div className="px-3 py-2 border-b border-border-soft text-[11px] font-extrabold uppercase tracking-[0.05em] text-ink-3">
               {rotulo}
             </div>
             {/* Lista longa rola dentro da caixinha — a linha da tabela nunca cresce. */}
@@ -156,8 +168,8 @@ function BotaoItens({ itens }: { itens: ItemDaOs[] }) {
                 <li key={i.id} className="px-3 py-1 flex gap-2">
                   <span aria-hidden="true" className="text-primary shrink-0">•</span>
                   <span className="min-w-0">
-                    <span className="block text-xs font-semibold text-ink leading-snug">{i.item}</span>
-                    {i.grupo && <span className="block text-2xs text-ink-3 leading-snug">{i.grupo}</span>}
+                    <span className="block text-[12.5px] font-semibold text-ink leading-snug">{i.item}</span>
+                    {i.grupo && <span className="block text-[11px] text-ink-3 leading-snug">{i.grupo}</span>}
                   </span>
                 </li>
               ))}
