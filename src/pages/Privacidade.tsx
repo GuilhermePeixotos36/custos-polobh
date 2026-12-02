@@ -8,7 +8,7 @@ import { ATUALIZADA_EM, CONTROLADORA, ENCARREGADO, PRAZOS } from "@/lib/privacid
 function Secao({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
     <section className="mt-7">
-      <h2 className="font-display font-bold text-ink text-[17px] mb-2">{titulo}</h2>
+      <h2 className="font-bold text-ink text-lg mb-2">{titulo}</h2>
       <div className="space-y-2 text-sm leading-relaxed text-ink-2">{children}</div>
     </section>
   );
@@ -29,7 +29,7 @@ export function Privacidade() {
       </header>
 
       <main className="max-w-2xl mx-auto px-4 sm:px-6 py-8">
-        <h1 className="font-display font-bold text-[24px] tracking-[-0.6px] text-ink">Política de privacidade</h1>
+        <h1 className="font-bold text-2xl tracking-[-0.6px] text-ink">Política de privacidade</h1>
         <p className="text-ink-3 text-xs mt-1">Atualizada em {ATUALIZADA_EM}</p>
         <p className="text-ink-2 text-sm leading-relaxed mt-4">
           O Aplicativo Gestão da Pólobh organiza orçamentos, ordens de serviço e a produção de eventos. Esta página explica

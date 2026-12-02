@@ -100,7 +100,7 @@ export function CredenciamentoPublico() {
       </header>
 
       <main className="max-w-2xl mx-auto px-6 py-8">
-        <h1 className="font-display font-bold text-[24px] tracking-[-0.6px] text-ink">{ctx.evento.titulo}</h1>
+        <h1 className="font-bold text-2xl tracking-[-0.6px] text-ink">{ctx.evento.titulo}</h1>
         <p className="text-ink-2 mt-1">
           {ctx.fornecedor && <>{ctx.fornecedor} · </>}Evento em {dataBR(ctx.evento.data)}{ctx.evento.local ? ` · ${ctx.evento.local}` : ""}
         </p>

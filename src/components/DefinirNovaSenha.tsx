@@ -42,8 +42,8 @@ export function DefinirNovaSenha() {
   return (
     <main className="min-h-screen grid place-items-center px-4">
       <form onSubmit={salvar} className="w-full max-w-[420px] bg-surface border border-border rounded-card-lg shadow-card p-7">
-        <h1 className="font-display font-bold text-xl tracking-[-0.4px]">Defina sua nova senha</h1>
-        <p className="mt-2 mb-5 text-[13px] text-ink-2">
+        <h1 className="font-bold text-xl tracking-[-0.4px]">Defina sua nova senha</h1>
+        <p className="mt-2 mb-5 text-sm text-ink-2">
           Sua senha foi definida por um administrador. Para continuar, crie uma senha só sua.
         </p>
         <Field label="Senha atual" className="mb-4" obrigatorio>
@@ -52,7 +52,7 @@ export function DefinirNovaSenha() {
         <Field label="Nova senha" className="mb-2" obrigatorio>
           <Input type="password" value={senhaNova} onChange={(e) => setSenhaNova(e.target.value)} autoComplete="new-password" />
         </Field>
-        <ul className="mb-4 space-y-0.5 text-[12px]">
+        <ul className="mb-4 space-y-0.5 text-xs">
           {requisitosDaSenha(senhaNova).map((r) => (
             <li key={r.rotulo} className={r.cumprido ? "text-success" : "text-ink-3"}>
               {r.cumprido ? "✓" : "•"} {r.rotulo}
@@ -63,7 +63,7 @@ export function DefinirNovaSenha() {
           <Input type="password" value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} autoComplete="new-password" />
         </Field>
         {(erro || (motivo && confirmacao)) && (
-          <p className="mb-4 text-[12.5px] font-semibold text-danger bg-danger-soft rounded-btn px-3 py-2">{erro || motivo}</p>
+          <p className="mb-4 text-xs font-semibold text-danger bg-danger-soft rounded-btn px-3 py-2">{erro || motivo}</p>
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={() => void sair()} disabled={salvando}>Sair</Button>

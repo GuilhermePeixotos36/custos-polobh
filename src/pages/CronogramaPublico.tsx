@@ -47,7 +47,7 @@ export function CronogramaPublico() {
       </header>
 
       <main className="max-w-3xl mx-auto px-6 py-8">
-        <h1 className="font-display font-bold text-[26px] tracking-[-0.6px] text-ink">{data.projeto.titulo}</h1>
+        <h1 className="font-bold text-2xl tracking-[-0.6px] text-ink">{data.projeto.titulo}</h1>
         <p className="text-ink-2 mt-1">{data.cliente.nome} · Evento em {dataBR(data.projeto.evento)} · {data.projeto.local}</p>
 
         <div className="mt-6 space-y-4">

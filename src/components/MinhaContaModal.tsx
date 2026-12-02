@@ -13,9 +13,10 @@
  */
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import { Avatar, Button, Field, Input } from "@/components/ui";
-import { IcFechar } from "@/components/icons";
+import { JanelaModal } from "@/components/padrao/JanelaModal";
+import { CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
+import { sairSeConfirmar } from "@/lib/guardaDeSaida";
 import { useAuth, ROTULO_PAPEL } from "@/store/auth";
 import { toast } from "@/store/toast";
 import { TAMANHO_MINIMO_SENHA } from "@/domain/senha";
@@ -31,7 +32,8 @@ export function MinhaContaModal({ onClose }: { onClose: () => void }) {
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
   // Senha digitada e não gravada: recarregar a página perderia tudo.
-  useUnsavedGuard(!salvando && !!(atual || nova || confirmacao));
+  const sujo = !salvando && !!(atual || nova || confirmacao);
+  useUnsavedGuard(sujo);
 
   if (!usuario) return null;
 
@@ -58,22 +60,18 @@ export function MinhaContaModal({ onClose }: { onClose: () => void }) {
     }
   }
 
-  return createPortal(
-    /* z-80: acima dos modais das telas (z-[70]) e do painel do Help Desk,
-       porque este abre do cabeçalho, que está por cima de tudo. */
-    <div className="no-print fixed inset-0 z-80 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px]" onClick={salvando ? undefined : onClose} />
-
-      <div className="relative w-full max-w-[440px] bg-surface rounded-card-lg shadow-modal p-6 animate-[fadein_.12s_ease] max-h-[90vh] overflow-y-auto">
-        <button
-          type="button"
-          onClick={onClose}
-          title="Fechar"
-          className="absolute right-3 top-3 rounded-btn p-1.5 text-ink-3 hover:bg-muted hover:text-ink"
-        >
-          <IcFechar width={18} height={18} />
-        </button>
-
+  return (
+    /* A janela do padrão (`JanelaModal`): ESC, clique fora e o X perguntam antes de descartar uma
+       senha digitada e não gravada; durante a gravação nada fecha. Fica acima dos modais das telas
+       e do painel do Help Desk (camada própria), porque este abre do cabeçalho. */
+    <JanelaModal
+      onFechar={salvando ? undefined : onClose}
+      sujo={sujo}
+      rotulo="Minha conta"
+      className="flex max-h-[90vh] w-full max-w-[440px] flex-col overflow-hidden bg-card"
+    >
+      <CabecalhoJanela titulo="Minha conta" onFechar={onClose} fecharDesabilitado={salvando} />
+      <div className="overflow-y-auto p-6">
         {/* Quem sou eu aqui: o cabeçalho mostra o nome truncado e nada mais. */}
         <div className="flex items-center gap-3">
           <Avatar nome={usuario.nome} size={44} />
@@ -140,7 +138,7 @@ export function MinhaContaModal({ onClose }: { onClose: () => void }) {
             <Button type="submit" block disabled={salvando}>
               {salvando ? "Trocando…" : "Trocar senha"}
             </Button>
-            <Button type="button" variant="secondary" onClick={onClose} disabled={salvando}>
+            <Button type="button" variant="secondary" onClick={() => void sairSeConfirmar(sujo, onClose)} disabled={salvando}>
               Cancelar
             </Button>
           </div>
@@ -150,7 +148,6 @@ export function MinhaContaModal({ onClose }: { onClose: () => void }) {
           Você continua conectado depois da troca. A senha nova vale a partir do próximo login, aqui e no celular.
         </p>
       </div>
-    </div>,
-    document.body
+    </JanelaModal>
   );
 }
