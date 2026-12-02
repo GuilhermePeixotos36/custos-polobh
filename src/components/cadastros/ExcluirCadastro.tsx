@@ -138,22 +138,22 @@ export function ExcluirCadastro({
       }
     >
       {erro ? (
-        <p className="text-[13px] font-semibold text-danger" role="alert">Não foi possível conferir onde este registro é usado: {erro}</p>
+        <p className="text-sm font-semibold text-danger" role="alert">Não foi possível conferir onde este registro é usado: {erro}</p>
       ) : !uso ? (
         <p className="text-sm text-ink-3">Conferindo onde este registro é usado…</p>
       ) : !emUso ? (
-        <p className="text-[13.5px] text-ink">
+        <p className="text-sm text-ink">
           Este {oQue} não aparece em nenhum projeto, EC ou OS. A exclusão é definitiva e não pode ser desfeita.
         </p>
       ) : (
         <div className="space-y-5">
           <Bloco titulo="Onde este registro é usado">
-            <ul className="space-y-1 text-[13.5px] text-ink">
+            <ul className="space-y-1 text-sm text-ink">
               {linhas.map((l) => <li key={l}>• {l}</li>)}
             </ul>
           </Bloco>
           {soInativar ? (
-            <p className="rounded-btn border border-border bg-[#FAFAFB] px-3 py-2.5 text-[13px] text-ink">
+            <p className="rounded-btn border border-border bg-muted/40 px-3 py-2.5 text-sm text-ink">
               Este {oQue} já tem documentos no sistema e <b>não pode ser excluído</b>.{" "}
               {onInativar
                 ? "Para tirá-lo de cena, inative: ele continua no cadastro e no histórico, e deixa de ser sugerido no preenchimento."
@@ -165,7 +165,7 @@ export function ExcluirCadastro({
                 <option value="">Selecione…</option>
                 {destinos.map((d) => <option key={d.id} value={d.id}>{d.rotulo}</option>)}
               </Select>
-              <p className="mt-2 text-[12.5px] text-ink-2">
+              <p className="mt-2 text-xs text-ink-2">
                 Há outro registro com o <b>mesmo CPF/CNPJ</b>. Os documentos <b>ativos</b> passam para o registro escolhido; o que já
                 foi emitido ou arquivado continua com os dados de quando saiu. A exclusão é definitiva e não pode ser desfeita.
               </p>

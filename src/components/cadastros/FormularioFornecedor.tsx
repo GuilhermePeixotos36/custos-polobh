@@ -7,6 +7,7 @@
  * linha por meio de contato. As regras estão em `domain/fornecedorCadastro`.
  */
 import { useMemo, useState } from "react";
+import { sairSeConfirmar } from "@/lib/guardaDeSaida";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
 import { InscricaoMunicipalInput } from "@/components/InscricaoMunicipalInput";
 import { Button, Field, Input, TelefoneInput, Select, CarregandoTela } from "@/components/ui";
@@ -57,6 +58,9 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
   const [salvando, setSalvando] = useState(false);
   // Cadastro aberto e mexido: F5, fechar a aba ou sair da tela pedem confirmação.
   useAvisoDeSaida({ f, linhas });
+  // A foto do formulário ao abrir: a janela só pergunta antes de fechar se algo mudou depois dela.
+  const [fotoInicial] = useState(() => JSON.stringify({ f: inicial, linhas }));
+  const sujo = JSON.stringify({ f, linhas }) !== fotoInicial;
 
   const upd = (patch: Partial<Fornecedor>) => setF((atual) => ({ ...atual, ...patch }));
   const apelidoAutomatico = useMemo(() => gerarApelidoFornecedor(f.nomeFantasia, f.razaoSocial), [f.nomeFantasia, f.razaoSocial]);
@@ -158,9 +162,11 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
       titulo={f.id ? "Editar fornecedor" : "Novo fornecedor"}
       subtitulo={f.id ? <>ID {rotuloIdFornecedor(f.codigo)}</> : "O ID é gerado ao salvar."}
       onClose={onClose}
+      sujo={sujo}
+      novo={!f.id}
       rodape={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={salvando}>Cancelar</Button>
+          <Button variant="secondary" onClick={() => void sairSeConfirmar(sujo, onClose, { novo: !f.id })} disabled={salvando}>Cancelar</Button>
           <Button onClick={() => void salvar()} disabled={salvando}>{salvando ? "Salvando…" : f.id ? "Salvar" : "Cadastrar fornecedor"}</Button>
         </>
       }
@@ -171,7 +177,7 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
           <div className="grid gap-3 sm:grid-cols-2">
             {/* O TIPO vem primeiro: é ele que decide os campos do resto do formulário. */}
             <Field label="Tipo de fornecedor" obrigatorio>
-              <div role="radiogroup" aria-label="Tipo de fornecedor" className="inline-flex h-11 w-full rounded-btn border-[1.5px] border-[#BFC4CE] bg-surface p-1">
+              <div role="radiogroup" aria-label="Tipo de fornecedor" className="inline-flex h-11 w-full rounded-btn border-[1.5px] border-input bg-surface p-1">
                 {(["CNPJ", "CPF"] as const).map((t) => (
                   <button
                     key={t}
@@ -180,8 +186,8 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
                     aria-checked={tipo === t}
                     onClick={() => trocarTipo(t)}
                     className={cx(
-                      "flex-1 rounded-[8px] text-[13px] font-bold transition-colors input-focus",
-                      tipo === t ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-[#F1F2F5]"
+                      "flex-1 rounded-[8px] text-sm font-bold transition-colors input-focus",
+                      tipo === t ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-muted"
                     )}
                   >
                     {t === "CNPJ" ? "Empresa (CNPJ)" : "Pessoa física (CPF)"}
@@ -207,7 +213,7 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
                     disabled={!flags.consultaCnpj || consultando}
                     title={flags.consultaCnpj ? "Buscar os dados deste CNPJ na Receita" : "Consulta de CNPJ desligada neste ambiente"}
                     aria-label="Buscar os dados do CNPJ na Receita"
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark disabled:cursor-not-allowed disabled:opacity-50 input-focus"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-input bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark disabled:cursor-not-allowed disabled:opacity-50 input-focus"
                   >
                     <IcSearch width={17} height={17} className={consultando ? "animate-pulse" : undefined} />
                   </button>
@@ -228,7 +234,7 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
 
             <Field label="Apelido" hint="(entra no título do contrato)">
               <Input formato="titulo" value={f.apelido ?? ""} onChange={(e) => upd({ apelido: e.target.value })} placeholder={apelidoAutomatico || "gerado a partir do nome"} />
-              <p className="text-[12px] text-ink-3 mt-1">
+              <p className="text-xs text-ink-3 mt-1">
                 {apelidoAutomatico ? <>Em branco, o sistema usa <b>{apelidoAutomatico}</b>.</> : "Em branco, sai do nome do fornecedor."}
               </p>
             </Field>
@@ -254,12 +260,12 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
               </>
             )}
           </div>
-          {aviso && <div className="mt-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{aviso}</div>}
+          {aviso && <div className="mt-3 text-xs text-info bg-info-soft rounded-btn px-3 py-2">{aviso}</div>}
           {tipo === "CNPJ" && (f.cnaes?.length ?? 0) > 0 && (
             <div className="mt-3">
-              <span className="block mb-1.5 text-[12.5px] font-bold text-ink">CNAEs <span className="text-ink-3 font-medium">(do CNPJ)</span></span>
+              <span className="block mb-1.5 text-xs font-bold text-ink">CNAEs <span className="text-ink-3 font-medium">(do CNPJ)</span></span>
               <div className="flex flex-wrap gap-1.5">
-                {f.cnaes!.map((c, i) => <span key={i} className="text-[11px] bg-[#F0F1F4] text-ink-2 rounded-pill px-2 py-1">{c}</span>)}
+                {f.cnaes!.map((c, i) => <span key={i} className="text-2xs bg-muted text-ink-2 rounded-pill px-2 py-1">{c}</span>)}
               </div>
             </div>
           )}
@@ -281,7 +287,7 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
             fica na própria linha e abre outra logo abaixo. */}
         <Bloco titulo="Contatos (pessoas do fornecedor)">
           <div className="space-y-2">
-            <div className="hidden sm:grid grid-cols-[minmax(0,1.1fr)_9rem_minmax(0,1.3fr)_auto] gap-2 text-[11.5px] font-bold text-ink-2">
+            <div className="hidden sm:grid grid-cols-[minmax(0,1.1fr)_9rem_minmax(0,1.3fr)_auto] gap-2 text-2xs font-bold text-ink-2">
               <span>Nome</span><span>Tipo</span><span>Contato</span><span className="w-[84px]" />
             </div>
             {linhas.map((l, i) => (
@@ -298,7 +304,7 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
                 )}
                 <div className="flex gap-1">
                   <button type="button" onClick={() => adicionarDepois(i)} title="Adicionar outro contato" aria-label="Adicionar outro contato"
-                    className="inline-flex h-11 w-10 items-center justify-center rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark input-focus">
+                    className="inline-flex h-11 w-10 items-center justify-center rounded-btn border-[1.5px] border-input bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark input-focus">
                     <IcPlus width={16} height={16} />
                   </button>
                   <button type="button" onClick={() => removerLinha(i)} title="Remover este contato" aria-label={`Remover o contato ${i + 1}`}

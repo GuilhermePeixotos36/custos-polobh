@@ -7,6 +7,7 @@
  * conferido e sem repetição. As regras estão em `domain/clienteCadastro`.
  */
 import { useState } from "react";
+import { sairSeConfirmar } from "@/lib/guardaDeSaida";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
 import { InscricaoMunicipalInput } from "@/components/InscricaoMunicipalInput";
 import { Button, Field, Input, TelefoneInput, CarregandoTela } from "@/components/ui";
@@ -41,6 +42,9 @@ export function FormularioCliente({ inicial, todos, onClose, onSalvo }: {
   const [salvando, setSalvando] = useState(false);
   // Cadastro aberto e mexido: F5, fechar a aba ou sair da tela pedem confirmação.
   useAvisoDeSaida({ c });
+  // A foto do formulário ao abrir: a janela só pergunta antes de fechar se algo mudou depois dela.
+  const [fotoInicial] = useState(() => JSON.stringify({ c: inicial }));
+  const sujo = JSON.stringify({ c }) !== fotoInicial;
 
   const upd = (patch: Partial<Cliente>) => setC((atual) => ({ ...atual, ...patch }));
   const updRep = (patch: Partial<Cliente["representante"]>) =>
@@ -128,9 +132,11 @@ export function FormularioCliente({ inicial, todos, onClose, onSalvo }: {
       titulo={c.id ? "Editar cliente" : "Novo cliente"}
       subtitulo={c.id ? <>ID {rotuloId(c.codigo)}</> : "O ID é gerado ao salvar."}
       onClose={onClose}
+      sujo={sujo}
+      novo={!c.id}
       rodape={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={salvando}>Cancelar</Button>
+          <Button variant="secondary" onClick={() => void sairSeConfirmar(sujo, onClose, { novo: !c.id })} disabled={salvando}>Cancelar</Button>
           <Button onClick={() => void salvar()} disabled={salvando}>{salvando ? "Salvando…" : c.id ? "Salvar" : "Cadastrar cliente"}</Button>
         </>
       }
@@ -141,7 +147,7 @@ export function FormularioCliente({ inicial, todos, onClose, onSalvo }: {
           <div className="grid gap-3 sm:grid-cols-2">
             {/* O TIPO vem primeiro: é ele que decide os campos do resto do formulário. */}
             <Field label="Tipo de cliente" obrigatorio>
-              <div role="radiogroup" aria-label="Tipo de cliente" className="inline-flex h-11 w-full rounded-btn border-[1.5px] border-[#BFC4CE] bg-surface p-1">
+              <div role="radiogroup" aria-label="Tipo de cliente" className="inline-flex h-11 w-full rounded-btn border-[1.5px] border-input bg-surface p-1">
                 {(["CNPJ", "CPF"] as const).map((t) => (
                   <button
                     key={t}
@@ -150,8 +156,8 @@ export function FormularioCliente({ inicial, todos, onClose, onSalvo }: {
                     aria-checked={tipo === t}
                     onClick={() => trocarTipo(t)}
                     className={cx(
-                      "flex-1 rounded-[8px] text-[13px] font-bold transition-colors input-focus",
-                      tipo === t ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-[#F1F2F5]"
+                      "flex-1 rounded-[8px] text-sm font-bold transition-colors input-focus",
+                      tipo === t ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-muted"
                     )}
                   >
                     {t === "CNPJ" ? "Empresa (CNPJ)" : "Pessoa física (CPF)"}
@@ -177,7 +183,7 @@ export function FormularioCliente({ inicial, todos, onClose, onSalvo }: {
                     disabled={!flags.consultaCnpj || consultando}
                     title={flags.consultaCnpj ? "Buscar os dados deste CNPJ na Receita" : "Consulta de CNPJ desligada neste ambiente"}
                     aria-label="Buscar os dados do CNPJ na Receita"
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark disabled:cursor-not-allowed disabled:opacity-50 input-focus"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-btn border-[1.5px] border-input bg-surface text-ink-2 hover:border-primary hover:bg-primary-soft hover:text-primary-dark disabled:cursor-not-allowed disabled:opacity-50 input-focus"
                   >
                     <IcSearch width={17} height={17} className={consultando ? "animate-pulse" : undefined} />
                   </button>
@@ -210,7 +216,7 @@ export function FormularioCliente({ inicial, todos, onClose, onSalvo }: {
               </>
             )}
           </div>
-          {aviso && <div className="mt-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{aviso}</div>}
+          {aviso && <div className="mt-3 text-xs text-info bg-info-soft rounded-btn px-3 py-2">{aviso}</div>}
         </Bloco>
 
         <Bloco titulo="Endereço">

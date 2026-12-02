@@ -2,30 +2,43 @@
  * As peças comuns das janelas de cadastro (fornecedores e clientes): a janela,
  * o título de bloco e o erro de campo. As duas fichas e os dois formulários são
  * montados com elas, para os cadastros terem uma cara só.
+ *
+ * A janela é a `JanelaModal` + `CabecalhoJanela` do design system 2.0 (faixa navy, ESC,
+ * saída animada). O formulário passa `sujo`/`novo` e ESC, X e clique fora perguntam antes de
+ * descartar o que foi preenchido — antes a janela escrita à mão nem fechava com ESC.
  */
 import type { ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { IcFechar } from "@/components/icons";
+import { JanelaModal } from "@/components/padrao/JanelaModal";
+import { CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
 
-export function Janela({ titulo, subtitulo, onClose, children, rodape }: {
+/**
+ * Acima dos modais de tela (9990) e do formulário que abre este por cima (o "+" da EC e dos
+ * Dados Gerais do projeto), abaixo dos avisos e das caixas de busca (10030 em diante).
+ */
+const CAMADA_JANELA_CADASTRO = 10000;
+
+export function Janela({ titulo, subtitulo, onClose, children, rodape, sujo = false, novo = false }: {
   titulo: string; subtitulo?: ReactNode; onClose: () => void; children: ReactNode; rodape?: ReactNode;
+  /** Formulário com alteração não salva: ESC, clique fora e o X perguntam antes de fechar. */
+  sujo?: boolean;
+  /** Registro ainda não gravado: a pergunta fala em "Descartar cadastro?". */
+  novo?: boolean;
 }) {
-  return createPortal(
-    <div className="no-print fixed inset-0 z-[80] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" />
-      <div role="dialog" aria-label={titulo} className="relative flex w-full max-w-[820px] max-h-[92vh] flex-col bg-surface rounded-card-lg shadow-modal border border-border">
-        <div className="px-6 pt-5 pb-4 border-b border-border-soft">
-          <button type="button" onClick={onClose} title="Fechar" className="absolute right-3 top-3 rounded-btn p-1.5 text-ink-3 hover:bg-[#F1F2F5]">
-            <IcFechar width={18} height={18} />
-          </button>
-          <h2 className="font-display text-lg font-bold pr-8">{titulo}</h2>
-          {subtitulo && <div className="text-[13px] text-ink-2 mt-0.5">{subtitulo}</div>}
-        </div>
-        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
-        {rodape && <div className="flex justify-end gap-2 px-6 py-4 border-t border-border-soft">{rodape}</div>}
-      </div>
-    </div>,
-    document.body,
+  return (
+    <JanelaModal
+      onFechar={onClose}
+      // Formulário longo: um clique fora sem querer não pode perder o preenchido. A ficha (só leitura) fecha no véu.
+      fecharNoVeu={!sujo}
+      sujo={sujo}
+      novo={novo}
+      rotulo={titulo}
+      camada={CAMADA_JANELA_CADASTRO}
+      className="flex max-h-[92vh] w-full max-w-[820px] flex-col overflow-hidden bg-card"
+    >
+      <CabecalhoJanela titulo={titulo} subtitulo={subtitulo} onFechar={onClose} />
+      <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+      {rodape && <div className="flex justify-end gap-2 border-t border-border-soft px-6 py-4">{rodape}</div>}
+    </JanelaModal>
   );
 }
 
@@ -33,11 +46,11 @@ export function Janela({ titulo, subtitulo, onClose, children, rodape }: {
 export const Bloco = ({ titulo, children, acao }: { titulo: string; children: ReactNode; acao?: ReactNode }) => (
   <section>
     <div className="mb-2.5 flex items-center justify-between gap-2">
-      <h3 className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-ink-3">{titulo}</h3>
+      <h3 className="text-xs font-semibold text-muted-foreground">{titulo}</h3>
       {acao}
     </div>
     {children}
   </section>
 );
 
-export const ErroCampo = ({ texto }: { texto?: string }) => (texto ? <p className="mt-1 text-[12px] font-semibold text-danger" role="alert">{texto}</p> : null);
+export const ErroCampo = ({ texto }: { texto?: string }) => (texto ? <p className="mt-1 text-xs font-semibold text-danger" role="alert">{texto}</p> : null);

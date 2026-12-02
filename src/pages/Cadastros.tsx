@@ -33,6 +33,8 @@ export function Cadastros() {
   return (
     <PageShell
       title="Cadastros"
+      // As listas vão de ponta a ponta no painel da pasta: barra de filtros e tabela sem outro cartão em volta.
+      painelSemRecuo
       subtitle={
         aba === "clientes"
           ? "Os clientes da casa: empresas (CNPJ) e pessoas físicas (CPF)."
