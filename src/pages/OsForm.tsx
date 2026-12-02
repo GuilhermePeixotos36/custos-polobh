@@ -100,6 +100,9 @@ import {
 import { aplicarMudancaDeStatus } from "@/domain/statusEc";
 import { auditar } from "@/store/logs";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
+import { juntarEdicoes } from "@/domain/juntarEdicoes";
+import { apagarRascunho, guardarRascunho, lerRascunho } from "@/lib/rascunhoLocal";
+import { mesmoConteudo } from "@/lib/mesmoConteudo";
 import { podeDescartar } from "@/lib/cancelarEdicao";
 import type {
   GrupoExtraOs,
@@ -201,6 +204,19 @@ function cronogramaDoProjeto(projeto: ProjetoInfo): Os["cronograma"] {
   return itens.length
     ? itens
     : [{ id: novoId(), etapa: "Evento", data: projeto.evento, horario: projeto.horario, atividades: "" }];
+}
+
+/** Nome de um campo da OS para o aviso de junção ("financeiro.tomador" → "Faturamento"). */
+const ROTULO_BLOCO_OS: Record<string, string> = {
+  numero: "título", descritivo: "descritivo dos serviços", entrega: "entrega", itens: "valores dos itens",
+  orcamento: "orçamento", financeiro: "faturamento", contrato: "dados para contrato", fornecedor: "fornecedor",
+  cronograma: "cronograma", logistica: "logística", infraestrutura: "infraestrutura", credenciamento: "credenciamento",
+  gruposExtras: "outros blocos", observacoesGerais: "observações gerais", observacoes: "observações", modalidade: "modalidade",
+  projeto: "dados do projeto", cliente: "cliente", status: "status", fase: "fase", ecLinhaIds: "itens da EC",
+};
+function rotuloDoCampoOs(caminho: string): string {
+  const topo = caminho.split(".")[0] || "OS";
+  return ROTULO_BLOCO_OS[topo] ?? topo;
 }
 
 /**
@@ -509,26 +525,75 @@ export function OsForm() {
 
   // edição de OS existente — a EC vem primeiro para o auto-preenchimento já entrar
   // no baseline (a OS abre preenchida sem ficar marcada como alterada).
+  /**
+   * A OS como a tela a mostra: com os dados de HOJE do projeto, do cadastro do fornecedor e o
+   * auto-preenchimento. Usada ao abrir e ao juntar versões (ver `salvarJuntando`) — as duas
+   * pontas da junção precisam passar pelo mesmo preparo, senão o que é só preparo pareceria
+   * mudança de alguém.
+   */
+  async function prepararParaTela(crua: Os): Promise<{ os: Os; ec: Ec } | null> {
+    const bruta = await repo.ecs.obter(crua.ecId);
+    if (!bruta) return null;
+    // Os dados do projeto de AGORA: a OS não emitida acompanha o cadastro do
+    // cliente e os Dados Gerais (18/11/2026); a emitida fica com a foto.
+    const e = await comDadosAtuaisDoProjeto(bruta);
+    const aoVivo = osComDadosAtuais(structuredClone(crua), e);
+    // O FORNECEDOR também vem do cadastro (18/11/2026, Marisa): a OS não
+    // emitida abre com o que o cadastro diz hoje pelo CNPJ — endereço,
+    // inscrições, banco —, e não com a cópia do dia em que nasceu. Campo
+    // vazio no cadastro não apaga o que a OS tem. Emitida, segue a foto.
+    const cadastro = osEmitida(aoVivo) || !aoVivo.fornecedor.cnpj
+      ? undefined
+      : await repo.fornecedores.porCnpj(aoVivo.fornecedor.cnpj).catch(() => undefined);
+    const comCadastro = cadastro ? { ...aoVivo, fornecedor: { ...aoVivo.fornecedor, ...doCadastro(cadastro) } } : aoVivo;
+    return { os: aplicarAutoPreenchimento(comCadastro, e), ec: e };
+  }
+
+  /**
+   * RASCUNHO DE SEGURANÇA (02/12/2026): ficou digitação sem salvar desta OS neste navegador
+   * (internet caiu, aba fechada, erro ao salvar)? Oferece restaurar — juntando com o que mudou na
+   * OS desde então, pela mesma regra do salvamento (`juntarEdicoes`).
+   */
+  async function oferecerRascunho(aberta: Os) {
+    const chave = `os:${aberta.id}`;
+    const r = lerRascunho<Os>(chave);
+    // Nada a restaurar: rascunho igual ao que já está gravado, ou igual a quando começou.
+    if (!r || mesmoConteudo(r.valor, r.base) || mesmoConteudo({ ...r.valor, atualizadoEm: "" }, { ...aberta, atualizadoEm: "" })) {
+      if (r) apagarRascunho(chave);
+      return;
+    }
+    const quando = new Date(r.em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const restaurar = await confirmar({
+      titulo: "Restaurar o que você estava digitando?",
+      mensagem: `Há alterações desta OS que não foram salvas (de ${quando}, neste navegador). Restaurar para conferir e salvar?`,
+      confirmarTexto: "Restaurar",
+      cancelarTexto: "Descartar",
+    });
+    if (!restaurar) {
+      apagarRascunho(chave);
+      return;
+    }
+    const j = juntarEdicoes(r.base, r.valor, aberta, ["atualizadoEm", "criadoEm"]);
+    setOs(j.comAsMinhas);
+    setEditando(true);
+    toast(
+      j.conflitos.length
+        ? "Alterações restauradas. Alguns pontos também mudaram na OS desde então e ficaram com o que você tinha digitado: confira antes de salvar."
+        : "Alterações restauradas. Confira e salve.",
+      "info",
+    );
+  }
+
   useEffect(() => {
     if (id && osExistente) {
-      repo.ecs.obter(osExistente.ecId).then(async (bruta) => {
-        if (!bruta) return;
-        // Os dados do projeto de AGORA: a OS não emitida acompanha o cadastro do
-        // cliente e os Dados Gerais (18/11/2026); a emitida fica com a foto.
-        const e = await comDadosAtuaisDoProjeto(bruta);
-        const aoVivo = osComDadosAtuais(structuredClone(osExistente), e);
-        // O FORNECEDOR também vem do cadastro (18/11/2026, Marisa): a OS não
-        // emitida abre com o que o cadastro diz hoje pelo CNPJ — endereço,
-        // inscrições, banco —, e não com a cópia do dia em que nasceu. Campo
-        // vazio no cadastro não apaga o que a OS tem. Emitida, segue a foto.
-        const cadastro = osEmitida(aoVivo) || !aoVivo.fornecedor.cnpj
-          ? undefined
-          : await repo.fornecedores.porCnpj(aoVivo.fornecedor.cnpj).catch(() => undefined);
-        const comCadastro = cadastro ? { ...aoVivo, fornecedor: { ...aoVivo.fornecedor, ...doCadastro(cadastro) } } : aoVivo;
-        setEcCtx(e);
-        iniciar(aplicarAutoPreenchimento(comCadastro, e));
+      void prepararParaTela(osExistente).then(async (pronta) => {
+        if (!pronta) return;
+        setEcCtx(pronta.ec);
+        iniciar(pronta.os);
+        await oferecerRascunho(pronta.os);
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, osExistente]);
 
   // criação a partir da EC + linhas selecionadas
@@ -601,6 +666,14 @@ export function OsForm() {
 
   const sujo = !!os && baseline !== "" && JSON.stringify(os) !== baseline;
   const guard = useUnsavedGuard(sujo);
+
+  // Rascunho de segurança: guarda o que ainda não foi salvo (só OS já criada), com uma pequena
+  // espera para não gravar a cada tecla. Ver `oferecerRascunho`.
+  useEffect(() => {
+    if (!id || !os || !sujo || !baseline) return;
+    const t = window.setTimeout(() => guardarRascunho(`os:${id}`, os, JSON.parse(baseline) as Os), 700);
+    return () => window.clearTimeout(t);
+  }, [id, os, sujo, baseline]);
 
   /**
    * O que está ABERTO agora — o cruzamento da permissão da pessoa com a fase do
@@ -1227,6 +1300,7 @@ export function OsForm() {
         cronogramaNaoSeAplica: os!.cronogramaNaoSeAplica,
       });
       iniciar(ecCtx ? aplicarAutoPreenchimento(salvo, ecCtx) : salvo);
+      apagarRascunho(`os:${salvo.id}`);
       setEditandoCronograma(false);
       guard.liberar();
       usePendencias.getState().carregar(true); // o cronograma resolve/abre pendências
@@ -1257,6 +1331,56 @@ export function OsForm() {
     } catch (e) {
       toast(`OS salva, mas o cadastro do fornecedor não foi atualizado: ${(e as Error).message}`, "warning");
     }
+  }
+
+  /**
+   * JUNTAR EM VEZ DE BLOQUEAR (02/12/2026). A OS mudou depois que a tela abriu — quase sempre
+   * porque a EC foi salva e pôs a OS em dia (`osAcompanhaEc`). Antes o salvamento era recusado e a
+   * pessoa tinha de recarregar, perdendo o que digitou. Agora: relê a OS, junta campo a campo com o
+   * que a pessoa mudou (`juntarEdicoes`) e salva, avisando o que veio de fora. Só quando os dois
+   * lados mudaram o MESMO campo a pessoa escolhe; desistindo, a tela fica com a versão juntada
+   * (as de fora nos conflitos) para ela conferir e salvar de novo.
+   *
+   * Devolve a OS salva, ou `null` quando não salvou (a tela já foi posta em dia e avisada).
+   */
+  async function salvarJuntando(minha: Os): Promise<Os | null> {
+    const crua = await repo.oss.obter(minha.id);
+    if (!crua) throw new Error("esta OS não existe mais — ela pode ter sido removida por outra pessoa.");
+    const pronta = await prepararParaTela(crua);
+    if (!pronta) throw new Error("a EC desta OS não foi encontrada.");
+    const base = baseline ? (JSON.parse(baseline) as Os) : minha;
+    const r = juntarEdicoes(base, minha, pronta.os, ["atualizadoEm", "criadoEm"]);
+    const nomes = [...new Set(r.conflitos.map(rotuloDoCampoOs))];
+    let escolhida = r.comAsMinhas;
+    if (r.conflitos.length) {
+      const manter = await confirmar({
+        titulo: "Esta OS mudou enquanto você editava",
+        mensagem:
+          `Você e a atualização que chegou (da EC ou de outra pessoa) mudaram o mesmo ponto: ${nomes.join(", ")}. ` +
+          "Manter o que você digitou nesses pontos e salvar? Se não, a tela fica com a versão que chegou nesses pontos " +
+          "— e com todo o resto que você mudou — para você conferir e salvar de novo.",
+        confirmarTexto: "Manter o meu e salvar",
+        cancelarTexto: "Ver a versão que chegou",
+      });
+      if (!manter) {
+        setEcCtx(pronta.ec);
+        setOs(r.comAsDeFora);
+        setBaseline(JSON.stringify(pronta.os));
+        toast("A tela foi atualizada com a versão que chegou nos pontos em comum. O resto do que você mudou continua aí: confira e salve.", "info");
+        return null;
+      }
+      escolhida = r.comAsMinhas;
+    }
+    const salvo = await repo.oss.salvar({ ...escolhida, atualizadoEm: crua.atualizadoEm });
+    setEcCtx(pronta.ec);
+    const vieram = [...new Set(r.deFora.map(rotuloDoCampoOs))];
+    toast(
+      "A OS tinha sido atualizada enquanto você editava" +
+        (vieram.length ? ` (${vieram.join(", ")})` : "") +
+        ". As duas versões foram juntadas e o que você fez foi mantido.",
+      "info",
+    );
+    return salvo;
   }
 
   async function salvar(status?: Os["status"], patch?: Partial<Os>): Promise<Os | undefined> {
@@ -1357,7 +1481,7 @@ export function OsForm() {
       // nada quando a OS já estava emitida (a foto dela é de outro dia).
       const fornecedorAntes = fornecedorGravado.current;
       const jaEmitida = osEmitida(os!);
-      let salvo = await repo.oss.salvar({
+      const aSalvar: Os = {
         ...revisada,
         // A fase muda junto com o carimbo de quando ela mudou — é o que a tela
         // mostra em "com o financeiro desde…".
@@ -1365,9 +1489,20 @@ export function OsForm() {
         status: status ?? os!.status,
         credenciamento: { ...os!.credenciamento, linkFormulario: linkCred },
         financeiro: { ...os!.financeiro, bvValor },
-      });
+      };
+      let salvo: Os;
+      try {
+        salvo = await repo.oss.salvar(aSalvar);
+      } catch (e) {
+        // A OS mudou por trás (a EC salva a atualiza; outra pessoa salvou): junta, não bloqueia.
+        if ((e as Error).name !== "ConflitoEdicaoError") throw e;
+        const juntada = await salvarJuntando(aSalvar);
+        if (!juntada) return undefined;
+        salvo = juntada;
+      }
       iniciar(ecDepois ? aplicarAutoPreenchimento(salvo, ecDepois) : salvo);
       if (!jaEmitida) await devolverAoCadastro(salvo.fornecedor, fornecedorAntes);
+      apagarRascunho(`os:${salvo.id}`);
       toast("OS salva.", "success");
       usePendencias.getState().carregar(true); // atualiza os badges de pendência
       guard.liberar();
@@ -1828,6 +1963,7 @@ export function OsForm() {
                 disabled={busy}
                 onClick={async () => {
                   if (!(await podeDescartar(sujo))) return;
+                  if (os.id) apagarRascunho(`os:${os.id}`);
                   if (baseline) setOs(JSON.parse(baseline));
                   setEditandoCronograma(false);
                 }}
@@ -1861,6 +1997,7 @@ export function OsForm() {
                     navigate(`/estimativas/${ecCtx.id}`);
                     return;
                   }
+                  apagarRascunho(`os:${os.id}`);
                   if (baseline) {
                     const gravada = JSON.parse(baseline) as Os;
                     setOs(gravada);

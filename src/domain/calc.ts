@@ -706,15 +706,32 @@ export function reverterAprovacaoLinha(l: EcLinha): EcLinha {
 
 /* --------------------- Consolidação EC -> OS --------------------- */
 
+/**
+ * Quem paga o fornecedor por este item (02/12/2026), lido das colunas de valor da EC:
+ *   · valor SÓ na coluna Cliente ........ "cliente" (faturado direto ao cliente);
+ *   · valor na coluna Pólobh (ou nenhum) . "polobh".
+ * Faturamentos diferentes nunca dividem a mesma OS: são cobranças com tomadores diferentes.
+ */
+export type FaturamentoItem = "polobh" | "cliente";
+export const faturamentoDoItem = (l: Pick<EcLinha, "valorPolobh" | "valorCliente">): FaturamentoItem =>
+  !(Number(l.valorPolobh) > 0) && Number(l.valorCliente) > 0 ? "cliente" : "polobh";
+
 export interface LinhaFornecedorGrupo {
-  chave: string; // cnpj || razão
+  chave: string; // cnpj || razão, + faturamento
   fornecedorRazao: string;
   fornecedorCnpj: string;
+  /** Quem paga o fornecedor nesta OS (ver `faturamentoDoItem`). */
+  faturamento: FaturamentoItem;
   linhas: EcLinha[];
   total: number;
 }
 
-/** Agrupa linhas selecionadas por fornecedor (mesmo fornecedor = 1 OS). */
+/**
+ * Agrupa linhas selecionadas por fornecedor E faturamento: mesmo fornecedor com o mesmo
+ * faturamento = 1 OS. A mesma fornecedora com um item faturado à Pólobh e outro direto ao
+ * cliente vira DUAS OSs (Carol, 02/12/2026: "quando eu tenho faturamentos diferentes o sistema
+ * não pode gerar uma OS só").
+ */
 export function agruparPorFornecedor(linhas: EcLinha[]): LinhaFornecedorGrupo[] {
   const mapa = new Map<string, LinhaFornecedorGrupo>();
   for (const l of linhas) {
@@ -723,12 +740,14 @@ export function agruparPorFornecedor(linhas: EcLinha[]): LinhaFornecedorGrupo[] 
     // nem caixa.
     const cnpj = (l.fornecedorCnpj || "").replace(/\D/g, "");
     const razao = (l.fornecedorRazao || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
-    const chave = cnpj || razao || "—";
+    const faturamento = faturamentoDoItem(l);
+    const chave = `${cnpj || razao || "—"}|${faturamento}`;
     if (!mapa.has(chave)) {
       mapa.set(chave, {
         chave,
         fornecedorRazao: l.fornecedorRazao,
         fornecedorCnpj: l.fornecedorCnpj,
+        faturamento,
         linhas: [],
         total: 0,
       });

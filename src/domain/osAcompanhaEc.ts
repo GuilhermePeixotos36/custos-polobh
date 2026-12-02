@@ -28,6 +28,7 @@ import type { EcLinha, Os } from "@/data/types";
 import { descritivoConsolidado, descritivoFinanceiro, itemDoTituloOs } from "@/domain/calc";
 import { alinharAoValorContratado, sincronizarContratacao, valorDaContratacao } from "@/domain/contratacaoOs";
 import { osEmitida } from "@/domain/faseOs";
+import { mesmoConteudo } from "@/lib/mesmoConteudo";
 
 const igual = (a: string | undefined | null, b: string | undefined | null) =>
   (a ?? "").replace(/\s+/g, " ").trim() === (b ?? "").replace(/\s+/g, " ").trim();
@@ -91,5 +92,7 @@ export function osEmDiaComAEc(os: Os, antes: EcLinha[], depois: EcLinha[]): Os {
     financeiro: { ...nova.financeiro, descritivoNf },
     contrato: { ...nova.contrato, descritivoServicos },
   };
-  return JSON.stringify(nova) === JSON.stringify(os) ? os : nova;
+  // Conteúdo, não texto: o jsonb volta do banco com as chaves em outra ordem, e a comparação por
+  // texto regravava toda OS ativa a cada salvamento da EC (02/12/2026, ver `mesmoConteudo`).
+  return mesmoConteudo(nova, os) ? os : nova;
 }

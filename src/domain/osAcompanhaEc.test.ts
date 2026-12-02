@@ -65,6 +65,17 @@ describe("a OS ativa acompanha a EC", () => {
     expect(osEmDiaComAEc(os, antes, depois)).toBe(os);
   });
 
+  it("OS lida do banco (jsonb com as chaves em outra ordem) e nada mudou: mesma OS, sem regravar", () => {
+    // O caso de 02/12/2026: o Postgres devolve os itens com as chaves reordenadas, e a comparação
+    // por texto dizia "mudou" — salvar a EC regravava todas as OS ativas dela.
+    const linhas = [linha({})];
+    const montada = osDe(linhas);
+    const inverter = (o: object): object =>
+      Object.fromEntries(Object.entries(o).reverse().map(([k, v]) => [k, v && typeof v === "object" && !Array.isArray(v) ? inverter(v) : Array.isArray(v) ? v.map((x) => (x && typeof x === "object" ? inverter(x) : x)) : v]));
+    const doBanco = inverter(montada) as Os;
+    expect(osEmDiaComAEc(doBanco, linhas, linhas)).toBe(doBanco);
+  });
+
   it("OS emitida ou arquivada não é tocada: só nova versão a altera", () => {
     const antes = [linha({})];
     const depois = [linha({ valorSemBvComNf: 1300 })];

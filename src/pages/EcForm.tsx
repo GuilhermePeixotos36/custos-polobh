@@ -63,6 +63,7 @@ import { comPerfilPeloDocumento, contatoDeTexto, mesclarContatos, semVazios } fr
 import { useMinhasPendencias, usePendencias } from "@/store/pendencias";
 import { planoOsAoSalvarEc } from "@/domain/osAoSalvarEc";
 import { osEmDiaComAEc } from "@/domain/osAcompanhaEc";
+import { mesmoConteudo } from "@/lib/mesmoConteudo";
 import { comDadosAtuaisDoProjeto } from "@/lib/projetoAoVivo";
 import { confirmar } from "@/store/confirm";
 import { useSugestoes } from "@/hooks/useSugestoes";
@@ -389,7 +390,7 @@ export function EcForm() {
           const juntos = mesclarContatos(atuais, info.contatos);
           // Só grava se mudou de fato: sem isto, salvar a mesma EC duas vezes
           // reescreveria todos os fornecedores dela sem nenhum motivo.
-          if (JSON.stringify(juntos) !== JSON.stringify(atuais)) {
+          if (!mesmoConteudo(juntos, atuais)) {
             await repo.fornecedores.salvar({ ...existente, contatos: juntos });
           }
         } else {
