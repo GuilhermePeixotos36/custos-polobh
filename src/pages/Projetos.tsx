@@ -1,10 +1,20 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { usePreferencia, umDe } from "@/hooks/usePreferencia";
 import { useNavigate } from "react-router-dom";
+import { FolderOpen, Search } from "lucide-react";
 import { PageShell } from "@/components/layout/AppLayout";
-import { Card, Button, Badge, Table, THead, Tr, Td, EmptyState, AvisoErro, ThOrd, useOrdenacao, ProgressBar, type Tom } from "@/components/ui";
-import { IcPlus, IcSearch } from "@/components/icons";
-import { ThId, TdId, NomeComPendencia } from "@/components/ColunaPendencias";
+import { Card, Button, Badge, Table, Tr, Td, AvisoErro, ProgressBar, type Tom } from "@/components/ui";
+import { IcPlus } from "@/components/icons";
+import { TdId, NomeComPendencia } from "@/components/ColunaPendencias";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { FilterPills } from "@/components/padrao/FilterPills";
+import { EsqueletoTabela } from "@/components/padrao/EsqueletoTabela";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { CabecalhoDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
+import { filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
+import { COLUNA_ID, GRUDE_LISTA, valorId } from "@/components/listas/celulas";
+import { useFiltrosDeColunaGuardados, useOrdenacaoGuardada } from "@/hooks/useListaGuardada";
 import { repo } from "@/data";
 import { useAsync } from "@/hooks/useAsync";
 import { useMinhasPendencias } from "@/store/pendencias";
@@ -14,7 +24,7 @@ import { statusProjetoAutomatico } from "@/domain/statusProjeto";
 import { periodoDoProjeto } from "@/domain/calendario";
 import { dataBR } from "@/lib/format";
 import { resumirChecklist, type ResumoChecklist } from "@/domain/checklist";
-import type { StatusProjeto } from "@/data/types";
+import type { Projeto, StatusProjeto } from "@/data/types";
 
 const tomStatusProjeto: Record<StatusProjeto, Tom> = {
   Ativo: "success",
@@ -22,11 +32,34 @@ const tomStatusProjeto: Record<StatusProjeto, Tom> = {
 };
 
 type FiltroProjeto = "Todos" | "Ativo" | "Arquivado";
-const FILTROS: { key: FiltroProjeto; label: string }[] = [
-  { key: "Todos", label: "Todos" },
-  { key: "Ativo", label: "Ativos" },
-  { key: "Arquivado", label: "Arquivados" },
+const FILTROS: { value: FiltroProjeto; label: string }[] = [
+  { value: "Todos", label: "Todos" },
+  { value: "Ativo", label: "Ativos" },
+  { value: "Arquivado", label: "Arquivados" },
 ];
+
+type LinhaProjeto = Projeto & { status: StatusProjeto };
+
+/** O período como valor de filtro: "inicio|fim" em ISO — ordena como data e vira o texto da célula. */
+function chavePeriodo(p: Projeto): string {
+  const periodo = periodoDoProjeto(p);
+  return periodo ? `${periodo.inicio}|${periodo.fim}` : "";
+}
+function formatarPeriodo(chave: string): string {
+  const [inicio, fim] = chave.split("|");
+  return !fim || inicio === fim ? dataBR(inicio) : `${dataBR(inicio)} › ${dataBR(fim)}`;
+}
+
+/** A situação do check-list em poucas palavras — é o que se procura ao filtrar a coluna. */
+function situacaoChecklist(resumo: ResumoChecklist | undefined): string {
+  if (!resumo || resumo.total === 0) return "";
+  if (resumo.atrasados > 0) return "Com atraso";
+  return resumo.abertos === 0 ? "Completo" : "Em andamento";
+}
+
+/** Desempate estável: projeto, depois id — colunas com o mesmo empate desenham a mesma ordem. */
+const desempate = (a: LinhaProjeto, b: LinhaProjeto) =>
+  a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }) || a.id.localeCompare(b.id);
 
 export function Projetos() {
   const navigate = useNavigate();
@@ -42,9 +75,10 @@ export function Projetos() {
     ]);
     return { projetos, ecs, checklists };
   }, [podeVerChecklist], { oQue: "os projetos" });
-  // O filtro de status fica guardado para o usuário (ver `usePreferencia`).
+  // O filtro de status, os funis e a ordenação ficam guardados para o usuário (ver `usePreferencia`).
   const [filtro, setFiltro] = usePreferencia<FiltroProjeto>("projetos.filtro", "Ativo", umDe(["Todos", "Ativo", "Arquivado"] as const));
   const [busca, setBusca] = useState("");
+  const buscaAdiada = useDeferredValue(busca);
 
   const hoje = hojeLocalIso();
   /** Resumo do check-list por projeto — alimenta a coluna de progresso. */
@@ -54,31 +88,66 @@ export function Projetos() {
     return mapa;
   }, [data?.checklists, hoje]);
 
-  const filtrados = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    return (data?.projetos ?? []).map((p) => ({ ...p, status: statusProjetoAutomatico(p, data?.ecs ?? []) }))
+  /**
+   * UMA lista de colunas para desenhar, ordenar e filtrar (cabeçalho do design system: ordenar +
+   * funil no canto direito). O ID é a primeira coluna e o balão de pendência mora no canto do
+   * nome do projeto (decisões da main, 27/11/2026).
+   */
+  const colunas: (ColunaDeLista | false)[] = [
+    COLUNA_ID,
+    { rotulo: "Cliente", chave: "cliente", tipo: "texto" },
+    { rotulo: "Projeto", chave: "projeto", tipo: "texto" },
+    // Produtora e datas do evento (15/09/2026): as duas perguntas que faziam abrir projeto por
+    // projeto — "de quem é?" e "quando é?".
+    { rotulo: "Produtora", chave: "produtora", tipo: "texto" },
+    { rotulo: "Datas do evento", chave: "datas", tipo: "data", classe: "whitespace-nowrap", formatarFiltro: formatarPeriodo },
+    podeVerChecklist && { rotulo: "Check-list", chave: "checklist", tipo: "numero", classe: "text-center" },
+    { rotulo: "Status", chave: "status", tipo: "texto", classe: "text-center" },
+  ];
+
+  const valoresOrdem: Record<string, (p: LinhaProjeto) => ValorOrdenavel> = {
+    id: (p) => valorId(p.codigo),
+    cliente: (p) => p.cliente?.nome,
+    projeto: (p) => p.nome,
+    produtora: (p) => p.info?.produtoraResponsavel,
+    // Pela data de início do evento; projeto sem data vai para o fim (o vazio vai sempre).
+    datas: (p) => periodoDoProjeto(p)?.inicio,
+    // Pelo que falta fazer, não pelo percentual: o projeto com mais tarefas em aberto é o que
+    // precisa de atenção primeiro.
+    checklist: (p) => resumoPorProjeto.get(p.id)?.abertos,
+    status: (p) => p.status,
+  };
+  const valoresFiltro: ExtratoresDeFiltro<LinhaProjeto> = {
+    id: (p) => valorId(p.codigo),
+    cliente: (p) => p.cliente?.nome,
+    projeto: (p) => p.nome,
+    produtora: (p) => p.info?.produtoraResponsavel,
+    datas: chavePeriodo,
+    checklist: (p) => situacaoChecklist(resumoPorProjeto.get(p.id)),
+    status: (p) => p.status,
+  };
+  const filtrosColuna = useFiltrosDeColunaGuardados("projetos", Object.keys(valoresFiltro));
+  // Ordem padrão mantida em Cliente A→Z: é a que a equipe já usa para achar o projeto pelo cliente.
+  const { ordem, ordenarPor } = useOrdenacaoGuardada("projetos", { chave: "cliente", sentido: "asc" });
+
+  /** A lista depois da busca e das pílulas — é dela que o painel de cada coluna tira os valores. */
+  const base = useMemo(() => {
+    const q = buscaAdiada.trim().toLowerCase();
+    return (data?.projetos ?? [])
+      .map((p): LinhaProjeto => ({ ...p, status: statusProjetoAutomatico(p, data?.ecs ?? []) }))
       // "Arquivados" agrupa tudo que não está Ativo (Arquivado/Concluído/Cancelado).
       .filter((p) => filtro === "Todos" || (filtro === "Ativo" ? p.status === "Ativo" : p.status !== "Ativo"))
       .filter((p) => !q || `${p.nome} ${p.cliente?.nome ?? ""} ${p.info?.produtoraResponsavel ?? ""}`.toLowerCase().includes(q));
-  }, [data, filtro, busca]);
+  }, [data, filtro, buscaAdiada]);
 
-  const { ordem, ordenarPor, ordenados: lista } = useOrdenacao(
-    filtrados,
-    {
-      id: (p) => p.codigo ?? 0,
-      cliente: (p) => p.cliente?.nome,
-      projeto: (p) => p.nome,
-      produtora: (p) => p.info?.produtoraResponsavel ?? "",
-      // Ordena pela data de início do evento; projeto sem data vai para o fim.
-      datas: (p) => periodoDoProjeto(p)?.inicio ?? "9999-99-99",
-      // Ordena pelo que falta fazer, não pelo percentual: o projeto com mais
-      // tarefas em aberto é o que precisa de atenção primeiro.
-      checklist: (p) => resumoPorProjeto.get(p.id)?.abertos ?? -1,
-      status: (p) => p.status,
-    },
-    { col: "cliente", dir: "asc" },
-    "projetos"
-  );
+  const lista = ordenarPorColuna(filtrarPorColunas(base, filtrosColuna.filtros, valoresFiltro), colunas, ordem, valoresOrdem, desempate);
+
+  /** O "Limpar filtros" do estado vazio limpa TUDO: busca, pílula e filtros de coluna. */
+  function limparTudo() {
+    setBusca("");
+    setFiltro("Todos");
+    filtrosColuna.limpar();
+  }
 
   return (
     <PageShell
@@ -91,56 +160,53 @@ export function Projetos() {
         ) : undefined
       }
     >
-      <div data-tour="projetos-filtros" className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-        <div className="flex gap-1.5">
-          {FILTROS.map((f) => (
-            <button
-              key={f.key}
-              onClick={() => setFiltro(f.key)}
-              className={cx(
-                "h-9 px-3.5 rounded-btn text-[13px] font-bold border-[1.5px] transition-colors",
-                filtro === f.key ? "bg-primary-soft border-active-border text-primary-dark" : "bg-surface border-[#D6D9E0] text-ink-2 hover:text-ink"
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <div className="relative min-w-[220px]">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"><IcSearch width={16} height={16} /></span>
-          <input
-            className="w-full h-10 bg-surface border-[1.5px] border-[#BFC4CE] rounded-btn pl-9 pr-3 text-sm text-ink placeholder:text-ink-3 input-focus"
-            placeholder="Buscar projeto ou cliente…"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
+      <Card padded={false}>
+        {/* Barra de filtros do padrão: pílulas de situação à vista, contagem e busca à direita;
+            sem botão "Filtros" — o filtro mora no funil de cada cabeçalho, e a barra só mostra o
+            "Limpar filtros (N)" quando há algum ligado. O `data-tour` continua no mesmo bloco. */}
+        <div data-tour="projetos-filtros" className="border-b border-border-soft">
+          <BarraFiltros
+            busca={busca}
+            onBusca={setBusca}
+            placeholderBusca="Buscar projeto ou cliente…"
+            contagem={loading || error ? undefined : `${lista.length} projeto(s)`}
+            acoes={<FilterPills value={filtro} options={FILTROS} onChange={setFiltro} ariaLabel="Situação do projeto" />}
+            filtrosDeColuna={filtrosColuna.ativos}
+            onLimpar={filtrosColuna.limpar}
           />
         </div>
-      </div>
-
-      <Card padded={false}>
         {error ? (
           <AvisoErro erro={error} oQue="os projetos" onTentarDeNovo={reload} />
         ) : loading ? (
-          <div className="p-8 text-ink-3 text-sm">Carregando…</div>
+          <EsqueletoTabela
+            colunas={colunas.filter((c): c is ColunaDeLista => Boolean(c)).map((c) => c.rotulo)}
+            rotulo="Carregando os projetos…"
+          />
         ) : lista.length === 0 ? (
-          <div className="p-8"><EmptyState title="Nenhum projeto" hint="Crie o primeiro projeto para começar." /></div>
+          (data?.projetos.length ?? 0) === 0 ? (
+            <EstadoVazio semCartao icone={FolderOpen} titulo="Nenhum projeto" descricao="Crie o primeiro projeto para começar." />
+          ) : (
+            // Vazio por filtro ou busca: o "Limpar filtros" volta para Todos, sem busca e sem funil.
+            <EstadoVazio
+              semCartao
+              icone={Search}
+              titulo="Nenhum projeto encontrado."
+              descricao="Nenhum projeto com essa situação, esses filtros ou essa busca."
+              acao={<Button variant="secondary" onClick={limparTudo}>Limpar filtros</Button>}
+            />
+          )
         ) : (
           <Table>
-            <THead>
-              {/* ID na primeira coluna (27/11/2026); o balão de pendência foi para o
-                  canto do nome do projeto. */}
-              <ThId col="id" ordem={ordem} onSort={ordenarPor} />
-              <ThOrd col="cliente" ordem={ordem} onSort={ordenarPor}>Cliente</ThOrd>
-              <ThOrd col="projeto" ordem={ordem} onSort={ordenarPor}>Projeto</ThOrd>
-              {/* Produtora e datas do evento (15/09/2026): as duas perguntas que
-                  faziam abrir projeto por projeto — "de quem é?" e "quando é?". */}
-              <ThOrd col="produtora" ordem={ordem} onSort={ordenarPor}>Produtora</ThOrd>
-              <ThOrd col="datas" ordem={ordem} onSort={ordenarPor}>Datas do evento</ThOrd>
-              {podeVerChecklist && (
-                <ThOrd col="checklist" align="center" ordem={ordem} onSort={ordenarPor}>Check-list</ThOrd>
-              )}
-              <ThOrd col="status" align="center" ordem={ordem} onSort={ordenarPor}>Status</ThOrd>
-            </THead>
+            <CabecalhoDeColuna
+              colunas={colunas}
+              ordem={ordem}
+              onOrdenar={ordenarPor}
+              itens={base}
+              valoresFiltro={valoresFiltro}
+              filtros={filtrosColuna.filtros}
+              onFiltros={filtrosColuna.setFiltros}
+              className={GRUDE_LISTA}
+            />
             <tbody>
               {lista.map((p) => (
                 <Tr key={p.id} onClick={() => navigate(`/projetos/${p.id}`)}>
@@ -180,13 +246,13 @@ export function Projetos() {
  */
 function ProgressoChecklist({ resumo }: { resumo?: ResumoChecklist }) {
   if (!resumo || resumo.total === 0) {
-    return <span className="text-[12.5px] text-ink-3">—</span>;
+    return <span className="text-xs text-ink-3">—</span>;
   }
   const completo = resumo.abertos === 0;
   return (
     <div className="inline-flex flex-col items-center gap-1 min-w-[84px]">
       <div className="flex items-center gap-1.5">
-        <span className={cx("text-[12.5px] font-extrabold", completo ? "text-success" : "text-ink")}>
+        <span className={cx("text-xs font-bold", completo ? "text-success" : "text-ink")}>
           {resumo.concluidos}/{resumo.contam}
         </span>
         {resumo.atrasados > 0 && (

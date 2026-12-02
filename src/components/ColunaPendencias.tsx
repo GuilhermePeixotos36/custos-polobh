@@ -32,7 +32,7 @@ export function ThId<C extends string>({ col, ordem, onSort }: { col: C; ordem: 
 
 /** A célula do ID. */
 export function TdId({ codigo }: { codigo: number | null | undefined }) {
-  return <Td className={cx(LARGURA_ID, "text-[12.5px] font-bold text-ink-2 tabular-nums whitespace-nowrap")}>{rotuloId(codigo)}</Td>;
+  return <Td className={cx(LARGURA_ID, "text-xs font-bold text-ink-2 tabular-nums whitespace-nowrap")}>{rotuloId(codigo)}</Td>;
 }
 
 /**
