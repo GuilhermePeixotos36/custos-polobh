@@ -294,10 +294,10 @@ export function EcDetail() {
     const plano = planoDeEmissao(prontos, oss ?? []);
     const nomeItem = (l: EcLinha) => l.item?.trim() || l.descricao?.trim() || "(item sem nome)";
     const listaOss = plano.grupos
-      .map((g, i) => `${i + 1}. ${g.fornecedorRazao?.trim() || g.fornecedorCnpj || "(fornecedor sem nome)"}: ${g.linhas.map(nomeItem).join(", ")}`)
+      .map((g, i) => `${i + 1}. ${g.fornecedorRazao?.trim() || g.fornecedorCnpj || "(fornecedor sem nome)"}${g.faturamento === "cliente" ? " (faturado direto ao cliente)" : ""}: ${g.linhas.map(nomeItem).join(", ")}`)
       .join("\n");
     if (!(await confirmar({
-      titulo: plano.grupos.length === 1 ? "Emitir 1 OS?" : `Emitir ${plano.grupos.length} OSs — uma por fornecedor?`,
+      titulo: plano.grupos.length === 1 ? "Emitir 1 OS?" : `Emitir ${plano.grupos.length} OSs — uma por fornecedor e faturamento?`,
       mensagem: [
         listaOss,
         plano.arquivar.length
@@ -330,11 +330,11 @@ export function EcDetail() {
         const versao = versaoOs(oss ?? [], ec!.id, g.fornecedorCnpj, g.fornecedorRazao);
         // A OS que esta substitui (mesmo fornecedor) passa adiante o histórico do contrato.
         const digitos = (v: string) => (v || "").replace(/\D/g, "");
-        const substituida = plano.arquivar.find((o) =>
-          digitos(g.fornecedorCnpj)
-            ? digitos(o.fornecedor?.cnpj ?? "") === digitos(g.fornecedorCnpj)
-            : o.ecLinhaIds.some((id) => g.linhas.some((l) => l.id === id))
-        );
+        // Primeiro a que tinha estes mesmos itens: com a OS separada por faturamento, o mesmo
+        // fornecedor pode ter duas OSs, e cada uma herda o histórico da sua.
+        const substituida =
+          plano.arquivar.find((o) => o.ecLinhaIds.some((id) => g.linhas.some((l) => l.id === id))) ??
+          plano.arquivar.find((o) => !!digitos(g.fornecedorCnpj) && digitos(o.fornecedor?.cnpj ?? "") === digitos(g.fornecedorCnpj));
         const nova = montarOsEmissao(ecViva, g.linhas, seq, versao, fornCadastro);
         await repo.oss.salvar({ ...nova, contrato: { ...nova.contrato, ...historicoDoContrato(substituida) } });
         criadas += 1;
