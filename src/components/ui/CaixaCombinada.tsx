@@ -63,7 +63,9 @@ export function CaixaCombinada({
         aria-autocomplete="list"
         disabled={disabled}
         className={cx(
-          "w-full h-11 bg-surface border-[1.5px] border-[#BFC4CE] rounded-btn pl-3.5 pr-9 text-sm text-ink placeholder:text-ink-3 input-focus disabled:bg-[#EDEEF1] disabled:text-ink-2",
+          // Mesma medida e borda do campo do kit (`Field`, design system 2.0): ao lado de um
+          // Input comum, a caixa combinada não pode parecer de outra família (01/12/2026).
+          "w-full h-9 movel:h-10 bg-card border border-input rounded-md pl-3 pr-9 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors hover:border-brand/40 focus:border-brand focus:ring-2 focus:ring-brand/15 disabled:bg-muted disabled:text-muted-foreground",
           !aberto && !valor && "text-ink-3",
         )}
         value={aberto ? texto : valor}
@@ -79,22 +81,22 @@ export function CaixaCombinada({
           else if (e.key === "Tab") fechar();
         }}
       />
-      <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6A6E78" strokeWidth="2.5"
-        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"><path d="M6 9l6 6 6-6" /></svg>
+      <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+        className="text-ink-3 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"><path d="M6 9l6 6 6-6" /></svg>
       {aberto && (
-        <ul id={idLista} role="listbox" className="absolute z-[90] mt-1 max-h-60 w-full overflow-y-auto rounded-btn border border-border bg-surface py-1 shadow-modal">
+        <ul id={idLista} role="listbox" className="absolute z-[90] mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-border bg-card py-1 shadow-(--sombra-flutuante)">
           {permitirLimpar && valor && !texto && (
-            <li role="option" aria-selected={false} className="cursor-pointer px-3 py-2 text-[13px] text-ink-3 hover:bg-[#F5F6F8]"
+            <li role="option" aria-selected={false} className="cursor-pointer px-3 py-2 text-sm text-ink-3 hover:bg-muted/40"
               onMouseDown={(e) => { e.preventDefault(); escolher(""); }}>
               Limpar
             </li>
           )}
           {filtradas.length === 0 ? (
-            <li className="px-3 py-2 text-[13px] text-ink-3">{vazio}</li>
+            <li className="px-3 py-2 text-sm text-ink-3">{vazio}</li>
           ) : (
             filtradas.map((o, i) => (
               <li key={o} role="option" aria-selected={o === valor}
-                className={cx("cursor-pointer px-3 py-2 text-[13px]", i === destaque ? "bg-[#FFF1E3]" : "hover:bg-[#F5F6F8]", o === valor && "font-semibold")}
+                className={cx("cursor-pointer px-3 py-2 text-sm", i === destaque ? "bg-brand-soft" : "hover:bg-muted/40", o === valor && "font-semibold")}
                 onMouseEnter={() => setDestaque(i)}
                 onMouseDown={(e) => { e.preventDefault(); escolher(o); }}>
                 {o}

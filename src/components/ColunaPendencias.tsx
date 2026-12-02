@@ -10,7 +10,7 @@
  * no canto, fora do fluxo do texto, ele continua não desalinhando.)
  */
 import type { ReactNode } from "react";
-import { Td, ThOrd, type EstadoOrdem } from "@/components/ui";
+import { Td } from "@/components/ui";
 import { NotifDot } from "@/components/NotifDot";
 import { cx } from "@/lib/format";
 
@@ -18,17 +18,8 @@ import { cx } from "@/lib/format";
 export const rotuloId = (codigo: number | null | undefined): string =>
   typeof codigo === "number" && codigo > 0 ? String(codigo).padStart(4, "0") : "—";
 
-/** Largura da coluna ID: cabe "0000" e o ícone de ordenação. */
+/** Largura da célula do ID (o cabeçalho é a `COLUNA_ID` de `listas/celulas`). */
 const LARGURA_ID = "w-[72px] min-w-[72px]";
-
-/** Cabeçalho da coluna ID, com ordenação. */
-export function ThId<C extends string>({ col, ordem, onSort }: { col: C; ordem: EstadoOrdem<C>; onSort: (col: C) => void }) {
-  return (
-    <ThOrd col={col} ordem={ordem} onSort={onSort} className={LARGURA_ID}>
-      ID
-    </ThOrd>
-  );
-}
 
 /** A célula do ID. */
 export function TdId({ codigo }: { codigo: number | null | undefined }) {

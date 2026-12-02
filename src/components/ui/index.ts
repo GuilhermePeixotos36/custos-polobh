@@ -6,7 +6,5 @@ export { Field, Label, MarcaObrigatorio, Input, Textarea, AutoTextarea, Select, 
 export { Toggle, ChaveNaoSeAplica, AvisoNaoSeAplica, Avatar, ProgressBar, EmptyState, AvisoErro, AvisoEmailPendente } from "./Misc";
 export { Table, THead, Th, Tr, Td, TopoFixoDaLista, GRUDE_CABECALHO } from "./Table";
 export { CarregandoTela } from "./CarregandoTela";
-export { useOrdenacao, ThOrd, compararValores } from "./Ordenacao";
-export type { DirOrdem, EstadoOrdem, ValorOrdenavel } from "./Ordenacao";
 export { Stepper, StepperItem, StepperTrigger, StepperIndicator, StepperTitle, StepperDescription, StepperSeparator } from "./Stepper";
 export { CaixaCombinada } from "./CaixaCombinada";
