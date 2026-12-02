@@ -14,7 +14,11 @@
  * andamento recebe um aviso e decide quando trazer as tarefas novas.
  */
 import { useEffect, useMemo, useState } from "react";
-import { Button, CaixaCombinada, CarregandoTela, Card, CardTitle, EmptyState, Input, NumberInput, Select } from "@/components/ui";
+import { Button, CaixaCombinada, CarregandoTela, Input, NumberInput, Select } from "@/components/ui";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { FilterPills } from "@/components/padrao/FilterPills";
+import { ListChecks } from "lucide-react";
 import { carregarCadastro } from "@/lib/acessos/cadastros";
 import { IcPlus, IcTrash } from "@/components/icons";
 import { MoverSetas } from "@/components/MoverSetas";
@@ -84,13 +88,13 @@ function CampoFuncoes({
   const restantes = opcoes.filter((o) => !funcoes.includes(o));
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11.5px] font-bold text-ink-3">Função responsável:</span>
+      <span className="text-2xs font-bold text-ink-3">Função responsável:</span>
       {funcoes.map((f, i) => (
         <span
           key={f}
           className={cx(
-            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-semibold",
-            opcoes.includes(f) ? "border-border bg-[#F5F6F8] text-ink" : "border-warning bg-warning-soft text-ink",
+            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold",
+            opcoes.includes(f) ? "border-border bg-muted/40 text-ink" : "border-warning bg-warning-soft text-ink",
           )}
           title={opcoes.includes(f) ? (i === 0 ? "Principal: quem tem esta função recebe a tarefa" : "Se a principal não tiver ninguém, esta recebe") : "Função fora do cadastro — escolha uma da lista"}
         >
@@ -114,7 +118,7 @@ function CampoFuncoes({
           />
         </div>
       )}
-      {disabled && funcoes.length === 0 && <span className="text-[12px] text-ink-3">—</span>}
+      {disabled && funcoes.length === 0 && <span className="text-xs text-ink-3">—</span>}
     </div>
   );
 }
@@ -233,46 +237,36 @@ export function ChecklistModelosCard() {
     }
   };
 
-  if (carregando) return <Card><div className="text-center text-ink-3 text-sm py-6">Carregando…</div></Card>;
+  if (carregando) return <SecaoPainel><div className="text-center text-ink-3 text-sm py-6">Carregando…</div></SecaoPainel>;
 
   return (
-    <Card>
+    <SecaoPainel
+      titulo="Listas padrão de check-list"
+      descricao="As tarefas que o sistema cria automaticamente ao definir a modalidade de um projeto. Alterar aqui não mexe nos check-lists já criados — cada projeto em andamento é avisado e decide quando trazer as novas."
+      acoes={
+        podeEditar && (
+          <Button size="sm" onClick={() => void salvar()} disabled={!sujo || salvando}>
+            {salvando ? "Salvando…" : sujo ? "Salvar lista" : "Salvo"}
+          </Button>
+        )
+      }
+    >
       {salvando && <CarregandoTela />}
-      <CardTitle
-        hint="As tarefas que o sistema cria automaticamente ao definir a modalidade de um projeto. Alterar aqui não mexe nos check-lists já criados — cada projeto em andamento é avisado e decide quando trazer as novas."
-        action={
-          podeEditar && (
-            <Button size="sm" onClick={() => void salvar()} disabled={!sujo || salvando}>
-              {salvando ? "Salvando…" : sujo ? "Salvar lista" : "Salvo"}
-            </Button>
-          )
-        }
-      >
-        Listas padrão de check-list
-      </CardTitle>
 
-      <div className="flex items-center gap-2 mb-3">
-        {MODALIDADES.map((m) => (
-          <button
-            key={m}
-            onClick={() => void trocarModalidade(m)}
-            className={cx(
-              "rounded-btn px-3 h-9 text-[13px] font-bold border-[1.5px] transition-colors",
-              modalidade === m
-                ? "border-primary bg-primary-soft text-primary-dark"
-                : "border-[#D6D9E0] text-ink-2 hover:bg-[#FAFAFB]"
-            )}
-          >
-            Projetos {m}s
-          </button>
-        ))}
-        <span className="ml-auto text-[12.5px] font-bold text-ink-3">
+      <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <FilterPills<ModalidadeProjeto>
+          ariaLabel="Modalidade da lista padrão"
+          value={modalidade}
+          options={MODALIDADES.map((m) => ({ value: m, label: `Projetos ${m}s` }))}
+          onChange={(m) => void trocarModalidade(m)}
+        />
+        <span className="ml-auto text-xs font-bold text-ink-3">
           {itens.length} {itens.length === 1 ? "tarefa" : "tarefas"}
         </span>
       </div>
 
       {modelo && semanasDeReferencia(modelo) > 0 && (
-        <p className="mb-3 rounded-btn bg-primary-soft px-3 py-2 text-[12.5px] font-bold text-primary-dark">
+        <p className="mb-3 rounded-btn bg-info-soft px-3 py-2 text-xs font-bold text-info">
           Prazo de manual desta lista: {semanasDeReferencia(modelo)} semanas antes do evento. Em cada projeto, as
           tarefas “semanas antes do evento” se esticam ou se comprimem para caber entre o dia em que o projeto é
           criado e o evento, mantendo a proporção entre elas. Tarefa marcada “não adaptar” fica sempre na semana escrita.
@@ -280,16 +274,18 @@ export function ChecklistModelosCard() {
       )}
 
       {!modelo && (
-        <EmptyState
-          title={`Sem lista cadastrada para projetos ${modalidade}`}
-          hint="A lista é criada pela migração do módulo. Fale com o suporte se ela não aparecer."
+        <EstadoVazio
+          semCartao
+          icone={ListChecks}
+          titulo={`Sem lista cadastrada para projetos ${modalidade}`}
+          descricao="A lista é criada pela migração do módulo. Fale com o suporte se ela não aparecer."
         />
       )}
 
       {modelo && (
         <div className="space-y-1.5">
           {itens.map((item, indice) => (
-            <div key={item.id} className="rounded-card border border-border bg-white p-2.5">
+            <div key={item.id} className="rounded-card border border-border bg-card p-2.5">
               <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
                 <div className="pt-1">
                   <MoverSetas
@@ -303,7 +299,7 @@ export function ChecklistModelosCard() {
                 <div className="min-w-0 space-y-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Input
-                      className="!h-8 !px-2 !text-[13.5px] !font-bold flex-1 min-w-[220px]"
+                      className="!h-8 !px-2 !text-sm !font-bold flex-1 min-w-[220px]"
                       sugestoes={sugestoes.valores.tituloTarefa}
                       value={item.titulo}
                       disabled={!podeEditar}
@@ -323,7 +319,7 @@ export function ChecklistModelosCard() {
                   </div>
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_14rem]">
                     <Input
-                      className="!h-8 !px-2 !text-[12.5px] !uppercase"
+                      className="!h-8 !px-2 !text-xs !uppercase"
                       sugestoes={sugestoes.valores.etapaTarefa}
                       value={item.etapa}
                       disabled={!podeEditar}
@@ -332,7 +328,7 @@ export function ChecklistModelosCard() {
                       aria-label="Etapa"
                     />
                     <Select
-                      className="!h-8 !px-2 !text-[12.5px]"
+                      className="!h-8 !px-2 !text-xs"
                       value={item.prazo.modo}
                       disabled={!podeEditar}
                       onChange={(e) => alterar(item.id, { prazo: REGRA_INICIAL[e.target.value as ModoPrazoChecklist] })}
@@ -355,7 +351,7 @@ export function ChecklistModelosCard() {
                       instrução que a pessoa consegue seguir sozinha. */}
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_13rem]">
                     <Input
-                      className="!h-8 !px-2 !text-[12.5px]"
+                      className="!h-8 !px-2 !text-xs"
                       value={item.descricao}
                       disabled={!podeEditar}
                       onChange={(e) => alterar(item.id, { descricao: e.target.value })}
@@ -363,7 +359,7 @@ export function ChecklistModelosCard() {
                       aria-label="Descrição da tarefa padrão"
                     />
                     <Select
-                      className="!h-8 !px-2 !text-[12.5px]"
+                      className="!h-8 !px-2 !text-xs"
                       value={item.responsavelPadrao}
                       disabled={!podeEditar}
                       onChange={(e) => alterar(item.id, { responsavelPadrao: e.target.value })}
@@ -384,7 +380,7 @@ export function ChecklistModelosCard() {
                     disabled={!podeEditar}
                     onChange={(funcoes) => alterar(item.id, { funcoes })}
                   />
-                  <p className="text-[11.5px] font-bold text-ink-3">{descreverPrazo(item.prazo)}</p>
+                  <p className="text-2xs font-bold text-ink-3">{descreverPrazo(item.prazo)}</p>
                 </div>
               </div>
             </div>
@@ -397,7 +393,7 @@ export function ChecklistModelosCard() {
           )}
         </div>
       )}
-    </Card>
+    </SecaoPainel>
   );
 }
 
@@ -414,7 +410,7 @@ function CampoPrazo({
   disabled: boolean;
   onChange: (prazo: RegraPrazoChecklist) => void;
 }) {
-  const classe = "!h-8 !px-2 !text-[12.5px]";
+  const classe = "!h-8 !px-2 !text-xs";
   switch (prazo.modo) {
     case "semanas-antes":
       return (
@@ -426,10 +422,10 @@ function CampoPrazo({
             onValue={(v) => onChange({ ...prazo, semanas: Math.max(0, Math.round(v)) })}
             aria-label="Quantas semanas antes do evento"
           />
-          <label className="inline-flex items-center gap-2 text-[12.5px] font-bold text-ink-2">
+          <label className="inline-flex items-center gap-2 text-xs font-bold text-ink-2">
             <input
               type="checkbox"
-              className="h-4 w-4 accent-[#F2820D]"
+              className="h-4 w-4 accent-brand"
               checked={!!prazo.fixo}
               disabled={disabled}
               onChange={(e) => onChange({ modo: "semanas-antes", semanas: prazo.semanas ?? 1, ...(e.target.checked ? { fixo: true } : {}) })}

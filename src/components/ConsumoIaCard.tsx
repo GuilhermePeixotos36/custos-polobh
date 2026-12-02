@@ -7,13 +7,28 @@ import { baixarArquivo } from "@/lib/logs/baixarArquivo";
  * modelo; a conta oficial é a do painel da OpenAI). Exporta para Excel.
  * Os dados vêm da tabela `ia_uso`, que só a Direção, o Administrativo e o
  * Admin podem ler.
+ *
+ * Design system 2.0 (01/12/2026): cada bloco é uma `SecaoPainel` (sem cartão dentro do painel
+ * da pasta) e a lista de CHAMADAS tem ordenar + funil por coluna, guardados por usuário
+ * (`configuracoes.ia`). Os quadros "Por tipo de uso" e "Por pessoa" são resumos (somas do
+ * mês), não listas: ficam só com o cabeçalho simples.
  */
 import { useMemo, useState } from "react";
-import { Card, CardTitle, Input, Button, Table, THead, Th, Tr, Td, EmptyState, Badge } from "@/components/ui";
+import { Search } from "lucide-react";
+import { Input, Button, Table, THead, Th, Tr, Td, Badge } from "@/components/ui";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { EsqueletoTabela } from "@/components/padrao/EsqueletoTabela";
+import { CabecalhoDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
+import { diaDoCarimbo, filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
+import { GRUDE_LISTA } from "@/components/listas/celulas";
+import { useFiltrosDeColunaGuardados, useOrdenacaoGuardada } from "@/hooks/useListaGuardada";
 import { IcDownload } from "@/components/icons";
 import { supabase } from "@/lib/supabaseClient";
 import { useAsync } from "@/hooks/useAsync";
-import { dataHoraBR } from "@/lib/format";
+import { dataBR, dataHoraBR } from "@/lib/format";
 import { toast } from "@/store/toast";
 import {
   ROTULO_FUNCAO_IA, formatarTokens, formatarUsd, resumirConsumo,
@@ -96,10 +111,10 @@ async function exportarExcel(mes: string, registros: RegistroIa[]) {
 
 function Numero({ rotulo, valor, detalhe }: { rotulo: string; valor: string; detalhe?: string }) {
   return (
-    <div className="rounded-card border border-border bg-white px-4 py-3">
-      <div className="text-[11.5px] font-bold text-ink-3 uppercase tracking-wide">{rotulo}</div>
-      <div className="font-display font-bold text-[22px] text-ink mt-0.5">{valor}</div>
-      {detalhe && <div className="text-[11.5px] text-ink-3">{detalhe}</div>}
+    <div className="rounded-card border border-border bg-card px-4 py-3">
+      <div className="text-xs font-semibold text-muted-foreground">{rotulo}</div>
+      <div className="font-bold text-2xl text-ink mt-0.5">{valor}</div>
+      {detalhe && <div className="text-2xs text-ink-3">{detalhe}</div>}
     </div>
   );
 }
@@ -109,15 +124,16 @@ export function ConsumoIaCard() {
   const { data, loading } = useAsync(() => carregar(mes), [mes], { oQue: "o consumo de IA" });
   const registros = useMemo(() => data ?? [], [data]);
   const { total, porFuncao, porPessoa } = useMemo(() => resumirConsumo(registros), [registros]);
+  const semUso = <EstadoVazio semCartao titulo={loading ? "Carregando…" : "Nenhum uso de IA neste mês."} />;
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardTitle hint="Tokens e custo estimado de cada revisão de texto e leitura de orçamento feita com IA. A conta oficial é a do painel da OpenAI.">
-          Consumo de IA
-        </CardTitle>
+    <>
+      <SecaoPainel
+        titulo="Consumo de IA"
+        descricao="Tokens e custo estimado de cada revisão de texto e leitura de orçamento feita com IA. A conta oficial é a do painel da OpenAI."
+      >
         <div className="flex flex-wrap items-end gap-3 mt-1">
-          <label className="text-[12.5px] font-bold text-ink-2">
+          <label className="text-xs font-bold text-ink-2">
             Mês
             <Input type="month" className="mt-1 w-[170px]" value={mes} onChange={(e) => setMes(e.target.value || mesAtual())} />
           </label>
@@ -130,72 +146,151 @@ export function ConsumoIaCard() {
           <Numero rotulo="Chamadas" valor={String(total.chamadas)} detalhe={total.falhas ? `${total.falhas} com falha` : "nenhuma falha"} />
           <Numero rotulo="Tokens" valor={formatarTokens(total.tokensEntrada + total.tokensSaida)} detalhe={`${formatarTokens(total.tokensEntrada)} de entrada · ${formatarTokens(total.tokensSaida)} de saída`} />
         </div>
-      </Card>
+      </SecaoPainel>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card padded={false}>
-          <div className="px-5 pt-4"><CardTitle>Por tipo de uso</CardTitle></div>
-          {porFuncao.length ? (
-            <Table>
-              <THead><Tr><Th>Tipo</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></Tr></THead>
-              <tbody>
-                {porFuncao.map((f) => (
-                  <Tr key={f.funcao}>
-                    <Td>{ROTULO_FUNCAO_IA[f.funcao] ?? f.funcao}</Td>
-                    <Td align="right">{f.totais.chamadas}</Td>
-                    <Td align="right">{formatarTokens(f.totais.tokensEntrada + f.totais.tokensSaida)}</Td>
-                    <Td align="right">{formatarUsd(f.totais.custoUsd)}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          ) : <EmptyState title={loading ? "Carregando…" : "Nenhum uso de IA neste mês."} />}
-        </Card>
-        <Card padded={false}>
-          <div className="px-5 pt-4"><CardTitle>Por pessoa</CardTitle></div>
-          {porPessoa.length ? (
-            <Table>
-              <THead><Tr><Th>Pessoa</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></Tr></THead>
-              <tbody>
-                {porPessoa.map((p) => (
-                  <Tr key={p.usuario}>
-                    <Td>{p.usuario}</Td>
-                    <Td align="right">{p.totais.chamadas}</Td>
-                    <Td align="right">{formatarTokens(p.totais.tokensEntrada + p.totais.tokensSaida)}</Td>
-                    <Td align="right">{formatarUsd(p.totais.custoUsd)}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          ) : <EmptyState title={loading ? "Carregando…" : "Nenhum uso de IA neste mês."} />}
-        </Card>
-      </div>
+      <SecaoPainel titulo="Por tipo de uso" sangrado>
+        {porFuncao.length ? (
+          <Table>
+            <THead><Th>Tipo</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></THead>
+            <tbody>
+              {porFuncao.map((f) => (
+                <Tr key={f.funcao}>
+                  <Td>{ROTULO_FUNCAO_IA[f.funcao] ?? f.funcao}</Td>
+                  <Td align="right">{f.totais.chamadas}</Td>
+                  <Td align="right">{formatarTokens(f.totais.tokensEntrada + f.totais.tokensSaida)}</Td>
+                  <Td align="right">{formatarUsd(f.totais.custoUsd)}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        ) : semUso}
+      </SecaoPainel>
 
-      <Card padded={false}>
-        <div className="px-5 pt-4"><CardTitle hint="As 100 mais recentes do mês; a lista completa vai no Excel">Chamadas</CardTitle></div>
+      <SecaoPainel titulo="Por pessoa" sangrado>
+        {porPessoa.length ? (
+          <Table>
+            <THead><Th>Pessoa</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></THead>
+            <tbody>
+              {porPessoa.map((p) => (
+                <Tr key={p.usuario}>
+                  <Td>{p.usuario}</Td>
+                  <Td align="right">{p.totais.chamadas}</Td>
+                  <Td align="right">{formatarTokens(p.totais.tokensEntrada + p.totais.tokensSaida)}</Td>
+                  <Td align="right">{formatarUsd(p.totais.custoUsd)}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        ) : semUso}
+      </SecaoPainel>
+
+      <SecaoPainel titulo="Chamadas" descricao="Até 100 por vez na tela, já com os filtros; a lista completa do mês vai no Excel" sangrado>
         {registros.length ? (
-          <div className="overflow-x-auto">
-            <Table>
-              <THead>
-                <Tr><Th>Data e hora</Th><Th>Pessoa</Th><Th>Tipo</Th><Th>Modelo</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th><Th>Resultado</Th></Tr>
-              </THead>
-              <tbody>
-                {registros.slice(0, 100).map((r) => (
-                  <Tr key={r.id}>
-                    <Td className="whitespace-nowrap text-ink-2">{dataHoraBR(r.criadoEm)}</Td>
-                    <Td>{r.usuario}</Td>
-                    <Td>{ROTULO_FUNCAO_IA[r.funcao] ?? r.funcao}{r.itens ? <span className="text-ink-3"> · {r.itens}</span> : null}</Td>
-                    <Td className="text-ink-2 text-[12px]">{r.modelo || "—"}</Td>
-                    <Td align="right">{formatarTokens(r.tokensEntrada + r.tokensSaida)}</Td>
-                    <Td align="right">{formatarUsd(r.custoUsd)}</Td>
-                    <Td>{r.sucesso ? <Badge tom="success">OK</Badge> : <span title={r.erro}><Badge tom="danger">Falhou</Badge></span>}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
-        ) : <EmptyState title={loading ? "Carregando…" : "Nenhum uso de IA neste mês."} />}
-      </Card>
-    </div>
+          <ListaDeChamadas registros={registros} />
+        ) : loading ? (
+          <EsqueletoTabela colunas={COLUNAS_CHAMADAS.map((c) => c.rotulo)} rotulo="Carregando as chamadas de IA…" linhas={4} />
+        ) : semUso}
+      </SecaoPainel>
+    </>
+  );
+}
+
+/* --------------------------------- chamadas --------------------------------- */
+
+/** Quantas chamadas a tela desenha de uma vez; o resto vai no Excel. */
+const LIMITE_NA_TELA = 100;
+
+const tokensDe = (r: RegistroIa) => r.tokensEntrada + r.tokensSaida;
+const resultadoDe = (r: RegistroIa) => (r.sucesso ? "OK" : "Falhou");
+
+/**
+ * Tokens e Custo mudam a cada chamada: só ordenam — no funil seriam uma lista de valores únicos,
+ * que não separa nada. As outras colunas filtram.
+ */
+const COLUNAS_CHAMADAS: ColunaDeLista[] = [
+  { rotulo: "Data e hora", chave: "quando", tipo: "data", classe: "whitespace-nowrap", formatarFiltro: (v) => dataBR(v) },
+  { rotulo: "Pessoa", chave: "pessoa", tipo: "texto" },
+  { rotulo: "Tipo", chave: "tipo", tipo: "texto" },
+  { rotulo: "Modelo", chave: "modelo", tipo: "natural" },
+  { rotulo: "Tokens", chave: "tokens", tipo: "numero", classe: "text-right" },
+  { rotulo: "Custo", chave: "custo", tipo: "numero", classe: "text-right" },
+  { rotulo: "Resultado", chave: "resultado", tipo: "texto" },
+];
+const ORDEM_CHAMADAS: Record<string, (r: RegistroIa) => ValorOrdenavel> = {
+  quando: (r) => r.criadoEm,
+  pessoa: (r) => r.usuario,
+  tipo: (r) => ROTULO_FUNCAO_IA[r.funcao] ?? r.funcao,
+  modelo: (r) => r.modelo,
+  tokens: tokensDe,
+  custo: (r) => r.custoUsd,
+  resultado: resultadoDe,
+};
+const FILTRO_CHAMADAS: ExtratoresDeFiltro<RegistroIa> = {
+  quando: (r) => diaDoCarimbo(r.criadoEm),
+  pessoa: (r) => r.usuario,
+  tipo: (r) => ROTULO_FUNCAO_IA[r.funcao] ?? r.funcao,
+  modelo: (r) => r.modelo,
+  resultado: resultadoDe,
+};
+const desempateChamadas = (a: RegistroIa, b: RegistroIa) => b.criadoEm.localeCompare(a.criadoEm) || String(a.id).localeCompare(String(b.id));
+
+/**
+ * As chamadas do mês. O funil filtra o MÊS INTEIRO carregado (não só as 100 da tela) e só depois
+ * a tela corta nas 100 primeiras da ordem escolhida — filtrar "Falhou" mostra as falhas do mês,
+ * e não as falhas que por acaso estavam entre as 100 mais recentes.
+ */
+function ListaDeChamadas({ registros }: { registros: RegistroIa[] }) {
+  const filtrosColuna = useFiltrosDeColunaGuardados("configuracoes.ia", Object.keys(FILTRO_CHAMADAS));
+  // Registro datado: a mais recente primeiro, como a lista já saía.
+  const { ordem, ordenarPor } = useOrdenacaoGuardada("configuracoes.ia", { chave: "quando", sentido: "desc" });
+  const filtradas = ordenarPorColuna(filtrarPorColunas(registros, filtrosColuna.filtros, FILTRO_CHAMADAS), COLUNAS_CHAMADAS, ordem, ORDEM_CHAMADAS, desempateChamadas);
+  const naTela = filtradas.slice(0, LIMITE_NA_TELA);
+  return (
+    <>
+      <div className="border-t border-border-soft">
+        <BarraFiltros
+          contagem={filtradas.length > LIMITE_NA_TELA ? `${naTela.length} de ${filtradas.length} chamada(s)` : `${filtradas.length} chamada(s)`}
+          filtrosDeColuna={filtrosColuna.ativos}
+          onLimpar={filtrosColuna.limpar}
+        />
+      </div>
+      {filtradas.length === 0 ? (
+        <EstadoVazio
+          semCartao
+          icone={Search}
+          titulo="Nenhuma chamada encontrada."
+          descricao="Nenhuma chamada com esses filtros."
+          acao={<Button variant="secondary" onClick={filtrosColuna.limpar}>Limpar filtros</Button>}
+        />
+      ) : (
+        <div className="overflow-x-auto">
+          <Table>
+            <CabecalhoDeColuna
+              colunas={COLUNAS_CHAMADAS}
+              ordem={ordem}
+              onOrdenar={ordenarPor}
+              itens={registros}
+              valoresFiltro={FILTRO_CHAMADAS}
+              filtros={filtrosColuna.filtros}
+              onFiltros={filtrosColuna.setFiltros}
+              className={GRUDE_LISTA}
+            />
+            <tbody>
+              {naTela.map((r) => (
+                <Tr key={r.id}>
+                  <Td className="whitespace-nowrap text-ink-2">{dataHoraBR(r.criadoEm)}</Td>
+                  <Td>{r.usuario}</Td>
+                  <Td>{ROTULO_FUNCAO_IA[r.funcao] ?? r.funcao}{r.itens ? <span className="text-ink-3"> · {r.itens}</span> : null}</Td>
+                  <Td className="text-ink-2 text-xs">{r.modelo || "—"}</Td>
+                  <Td align="right">{formatarTokens(tokensDe(r))}</Td>
+                  <Td align="right">{formatarUsd(r.custoUsd)}</Td>
+                  <Td>{r.sucesso ? <Badge tom="success">OK</Badge> : <span title={r.erro}><Badge tom="danger">Falhou</Badge></span>}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+    </>
   );
 }

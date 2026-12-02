@@ -14,7 +14,17 @@ import { Navigate } from "react-router-dom";
 import { PageShell } from "@/components/layout/AppLayout";
 import { BarraConfiguracoes, useSecaoConfig } from "@/components/layout/BarraSecao";
 import { NAV_CONFIG } from "@/components/layout/nav";
-import { Card, CardTitle, Toggle, Badge, Field, Input, Textarea, TelefoneInput, Select, Button, Table, THead, Th, Tr, Td, EmptyState } from "@/components/ui";
+import { Toggle, Badge, Field, Input, Textarea, TelefoneInput, Select, Button, Table, Tr, Td } from "@/components/ui";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { CabecalhoDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { EsqueletoTabela } from "@/components/padrao/EsqueletoTabela";
+import { ordenarPorColuna, type ValorOrdenavel } from "@/components/padrao/ordenacaoTabela";
+import { filtrarPorColunas, type ExtratoresDeFiltro } from "@/components/padrao/filtrosColuna";
+import { GRUDE_LISTA } from "@/components/listas/celulas";
+import { useFiltrosDeColunaGuardados, useOrdenacaoGuardada } from "@/hooks/useListaGuardada";
+import { History, Search } from "lucide-react";
 import { IcPlus } from "@/components/icons";
 import { useAuth } from "@/store/auth";
 import { useEmpresas } from "@/store/empresas";
@@ -25,7 +35,7 @@ import { gravarResponsavelFeriados, lerFeriados, lerResponsavelFeriados, salvarF
 import { idAncoraPendencia } from "@/lib/destaque";
 import { feriadosVazios, responsavelPadraoDosFeriados, type Feriado } from "@/domain/feriados";
 import { toast } from "@/store/toast";
-import { cx } from "@/lib/format";
+import { cx, dataBR } from "@/lib/format";
 import {
   CONFIG_BACKUP_PADRAO,
   OPCOES_FREQUENCIA,
@@ -38,7 +48,7 @@ import {
   type Frequencia,
 } from "@/domain/backup";
 import { baixarArquivoBase64 } from "@/lib/backup/baixar";
-import type { Usuario } from "@/data/types";
+import type { RegistroBackup, Usuario } from "@/data/types";
 
 type AbaConfig = "geral" | "checklist" | "contratos" | "areas" | "usuarios" | "backup" | "ia";
 
@@ -65,9 +75,11 @@ export function Configuracoes() {
       subtitle="Empresas de emissão, áreas de acesso, usuários, agenda, fornecedores e logs."
       // Gruda com o cabeçalho, como nas demais telas com subabas.
       subabas={<BarraConfiguracoes atual={aba} />}
+      // Cada bloco é uma seção do painel da pasta (`SecaoPainel`, separadas por fio): o respiro é da seção.
+      painelSemRecuo
     >
       {aba === "geral" && (
-        <div className="space-y-4">
+        <>
           <EmpresasGrupoCard />
 
           <TestemunhasContratoCard />
@@ -78,24 +90,23 @@ export function Configuracoes() {
 
           <FeriadosCard />
 
-          <Card>
-            <CardTitle hint="Arquivar ≠ apagar — registros arquivados continuam consultáveis">Retenção de dados</CardTitle>
+          <SecaoPainel titulo="Retenção de dados" descricao="Arquivar ≠ apagar — registros arquivados continuam consultáveis">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm text-ink">Arquivamento automático</span>
                 <Toggle checked={arquivamentoAuto} onChange={setArquivamentoAuto} />
               </div>
               <div>
-                <label className="text-[12.5px] font-bold text-ink">Prazo de arquivamento: <span className="text-primary-dark">{retencao} meses</span></label>
-                <input type="range" min={6} max={48} step={6} value={retencao} onChange={(e) => setRetencao(Number(e.target.value))} className="w-full accent-[#F2820D] mt-2" />
+                <label className="text-xs font-bold text-ink">Prazo de arquivamento: <span className="text-brand-forte">{retencao} meses</span></label>
+                <input type="range" min={6} max={48} step={6} value={retencao} onChange={(e) => setRetencao(Number(e.target.value))} className="w-full accent-brand mt-2" />
               </div>
-              <p className="text-[12.5px] text-ink-2">Ao concluir um projeto, os dados são arquivados (não apagados) e seguem disponíveis para consulta e duplicação.</p>
+              <p className="text-xs text-ink-2">Ao concluir um projeto, os dados são arquivados (não apagados) e seguem disponíveis para consulta e duplicação.</p>
             </div>
-          </Card>
+          </SecaoPainel>
 
           {/* Só o desenvolvedor (papel Admin) enxerga — para os demais não renderiza nada. */}
           <ManutencaoDevCard />
-        </div>
+        </>
       )}
 
       {aba === "checklist" && <ChecklistModelosCard />}
@@ -122,12 +133,9 @@ export function Configuracoes() {
  */
 function NotificacoesCard() {
   return (
-    <Card>
-      <CardTitle hint="Avisos fora do app: a notificação do Windows e a da barra do celular">
-        Notificações no aparelho
-      </CardTitle>
+    <SecaoPainel titulo="Notificações no aparelho" descricao="Avisos fora do app: a notificação do Windows e a da barra do celular">
       <AvisosNoAparelho />
-    </Card>
+    </SecaoPainel>
   );
 }
 
@@ -160,10 +168,7 @@ function TestemunhasContratoCard() {
   }
 
   return (
-    <Card>
-      <CardTitle hint="Assinam todos os contratos gerados pelo sistema — não é preciso preencher em cada OS">
-        Testemunhas dos contratos
-      </CardTitle>
+    <SecaoPainel titulo="Testemunhas dos contratos" descricao="Assinam todos os contratos gerados pelo sistema — não é preciso preencher em cada OS">
       <div className="grid md:grid-cols-2 gap-4">
         {lista.map((t, i) => (
           <div key={i} className="space-y-2">
@@ -181,7 +186,7 @@ function TestemunhasContratoCard() {
           {salvando ? "Salvando…" : "Salvar testemunhas"}
         </Button>
       </div>
-    </Card>
+    </SecaoPainel>
   );
 }
 
@@ -213,11 +218,7 @@ function EmpresasGrupoCard() {
   };
 
   return (
-    <Card>
-      <CardTitle hint="Preenchem os dados fiscais da OS quando o tomador ou o contratante é a própria Pólobh">
-        Empresas do grupo (emissão de nota fiscal)
-      </CardTitle>
-
+    <SecaoPainel titulo="Empresas do grupo (emissão de nota fiscal)" descricao="Preenchem os dados fiscais da OS quando o tomador ou o contratante é a própria Pólobh">
       {!carregado && empresas.length === 0 ? (
         <p className="text-ink-3 text-sm">Carregando…</p>
       ) : (
@@ -231,13 +232,13 @@ function EmpresasGrupoCard() {
               )}
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h4 className="font-display font-bold text-[14px] text-ink">{e.nome}</h4>
+                <h4 className="font-bold text-sm text-ink">{e.nome}</h4>
                 {e.padrao ? (
                   <Badge tom="success">Padrão p/ emissão</Badge>
                 ) : (
                   <button
                     onClick={async () => { await definirPadrao(e.id); toast(`${e.nome} definida como padrão.`, "success"); }}
-                    className="text-[12px] font-bold text-primary-dark hover:underline"
+                    className="text-xs font-bold text-brand-forte hover:underline"
                   >
                     Tornar padrão
                   </button>
@@ -269,7 +270,7 @@ function EmpresasGrupoCard() {
                 </Field>
                 <Field label="Telefone (entra no contrato, na qualificação do Contratante)">
                   <TelefoneInput value={e.telefone ?? ""} onChange={(v) => editar(e.id, { telefone: v })} />
-                  <button type="button" className="mt-1 text-[11.5px] font-bold text-primary-dark hover:underline" onClick={() => salvar(e.id)}>
+                  <button type="button" className="mt-1 text-2xs font-bold text-brand-forte hover:underline" onClick={() => salvar(e.id)}>
                     Salvar telefone
                   </button>
                 </Field>
@@ -279,11 +280,11 @@ function EmpresasGrupoCard() {
         </div>
       )}
 
-      <p className="text-[12.5px] text-ink-2 mt-3">
+      <p className="text-xs text-ink-2 mt-3">
         As alterações são salvas ao sair de cada campo. A empresa <b>padrão</b> é usada na emissão;
         se o tomador/contratante da OS for a Pólobh, estes dados entram na planilha.
       </p>
-    </Card>
+    </SecaoPainel>
   );
 }
 
@@ -345,11 +346,11 @@ function FeriadosCard() {
   }
 
   return (
-    <Card>
-      <div id={idAncoraPendencia("feriados-do-calendario")}>
-      <CardTitle hint="Os nacionais vêm sozinhos da BrasilAPI; os municipais de BH não têm fonte oficial em dados e são lançados aqui">
-        Feriados do calendário
-      </CardTitle>
+    <SecaoPainel
+      id={idAncoraPendencia("feriados-do-calendario")}
+      titulo="Feriados do calendário"
+      descricao="Os nacionais vêm sozinhos da BrasilAPI; os municipais de BH não têm fonte oficial em dados e são lançados aqui"
+    >
 
       {/* Todo mês de janeiro o sistema cria uma pendência para esta pessoa
           lançar os feriados municipais do ANO SEGUINTE; ela some quando o ano
@@ -372,7 +373,7 @@ function FeriadosCard() {
             onChange={(e) => { setAno(Number(e.target.value) || anoAtual); setRascunho(null); }}
           />
         </Field>
-        <span className="text-[12.5px] text-ink-3 self-end pb-2">
+        <span className="text-xs text-ink-3 self-end pb-2">
           {loading ? "Carregando…" : `${nacionais.length} feriado(s) nacional(is) já no sistema`}
         </span>
       </div>
@@ -405,7 +406,7 @@ function FeriadosCard() {
           </div>
         ))}
         {municipais.length === 0 && (
-          <p className="text-[12.5px] text-ink-3">Nenhum feriado municipal lançado para {ano}.</p>
+          <p className="text-xs text-ink-3">Nenhum feriado municipal lançado para {ano}.</p>
         )}
       </div>
 
@@ -422,8 +423,7 @@ function FeriadosCard() {
           Salvar feriados
         </Button>
       </div>
-      </div>
-    </Card>
+    </SecaoPainel>
   );
 }
 
@@ -459,10 +459,7 @@ function HelpDeskCard() {
   }
 
   return (
-    <Card>
-      <CardTitle hint="Quem recebe os chamados abertos pelo botão Help Desk. A resposta volta para quem abriu.">
-        Help Desk
-      </CardTitle>
+    <SecaoPainel titulo="Help Desk" descricao="Quem recebe os chamados abertos pelo botão Help Desk. A resposta volta para quem abriu.">
       <Field label="E-mail do suporte" obrigatorio>
         <Input
           type="email"
@@ -472,8 +469,8 @@ function HelpDeskCard() {
           placeholder="suporte@exemplo.com.br"
         />
       </Field>
-      {erro && <p className="mt-1.5 text-[12.5px] font-semibold text-danger">{erro}</p>}
-    </Card>
+      {erro && <p className="mt-1.5 text-xs font-semibold text-danger">{erro}</p>}
+    </SecaoPainel>
   );
 }
 
@@ -587,18 +584,15 @@ function BackupCard() {
   }
 
   return (
-    <div className="space-y-4">
+    <>
       <ComoFuncionaOBackup />
 
-      <Card>
-        <CardTitle hint="Uma cópia dos dados sai do servidor e vai para a mão da Pólobh.">
-          Back-up automático
-        </CardTitle>
+      <SecaoPainel titulo="Back-up automático" descricao="Uma cópia dos dados sai do servidor e vai para a mão da Pólobh.">
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <SituacaoDoBackup situacao={situacao} />
           {ultimo && (
-            <span className="text-[12.5px] text-ink-2">
+            <span className="text-xs text-ink-2">
               Último: {haQuantoTempo(new Date(ultimo.criadoEm))} · {formatarTamanho(ultimo.tamanhoBytes)}
               {ultimo.destinos.length ? ` · ${ultimo.destinos.join(", ")}` : ""}
             </span>
@@ -617,7 +611,7 @@ function BackupCard() {
               ))}
             </Select>
           </Field>
-          <p className="-mt-2 text-[12.5px] text-ink-2">
+          <p className="-mt-2 text-xs text-ink-2">
             {OPCOES_FREQUENCIA.find((o) => o.valor === config.frequencia)?.ajuda}
           </p>
 
@@ -631,7 +625,7 @@ function BackupCard() {
               placeholder="direcao@polobh.com.br, ti@polobh.com.br"
             />
           </Field>
-          <p className="-mt-2 text-[12.5px] text-ink-2">
+          <p className="-mt-2 text-xs text-ink-2">
             Separe por vírgula. Deixe vazio para não mandar e-mail. Pacotes muito grandes não cabem
             num e-mail — nesse caso a mensagem avisa e o arquivo fica no Dropbox ou no botão abaixo.
           </p>
@@ -639,7 +633,7 @@ function BackupCard() {
           <div className="flex items-center justify-between">
             <div>
               <span className="text-sm text-ink">Salvar também no Dropbox</span>
-              <p className="text-[12.5px] text-ink-2">
+              <p className="text-xs text-ink-2">
                 Guarda cada pacote numa pasta da Pólobh. Precisa de uma configuração única, feita
                 pelo suporte — se estiver ligado e não configurado, o histórico abaixo acusa.
               </p>
@@ -650,7 +644,7 @@ function BackupCard() {
             />
           </div>
 
-          <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+          <div className="flex flex-wrap gap-2 border-t border-border-soft pt-4">
             <Button onClick={baixarAgora} disabled={!podeMexer || !!ocupado}>
               {ocupado === "baixar" ? "Gerando…" : "Baixar agora"}
             </Button>
@@ -659,53 +653,116 @@ function BackupCard() {
             </Button>
           </div>
           {!podeMexer && (
-            <p className="text-[12.5px] text-ink-2">
+            <p className="text-xs text-ink-2">
               Só a Direção e o Administrador tiram um back-up — o pacote leva a base inteira,
               inclusive o financeiro. Você pode acompanhar o histórico aqui.
             </p>
           )}
-          <p className="text-[12.5px] text-ink-2">
+          <p className="text-xs text-ink-2">
             Gerar um back-up leva alguns instantes e não interrompe quem estiver usando o sistema.
           </p>
         </div>
-      </Card>
+      </SecaoPainel>
 
-      <Card>
-        <CardTitle hint="Toda cópia que saiu do servidor fica registrada aqui.">Histórico</CardTitle>
-        {!historico.data?.length ? (
-          <EmptyState title="Nenhum back-up ainda" hint="Assim que o primeiro for gerado, ele aparece aqui." />
-        ) : (
-          <Table>
-            <THead>
-              <Th>Quando</Th>
-              <Th>Origem</Th>
-              <Th>Destino</Th>
-              <Th>Tamanho</Th>
-              <Th>Situação</Th>
-            </THead>
-            <tbody>
-              {historico.data.map((b) => (
-                <Tr key={b.id}>
-                  <Td>
-                    {new Date(b.criadoEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
-                    <span className="block text-[11.5px] text-ink-2">{b.arquivo}</span>
-                  </Td>
-                  <Td>{b.origem === "manual" ? "Pedido na tela" : "Automático"}</Td>
-                  <Td>{b.destinos.length ? b.destinos.join(", ") : "—"}</Td>
-                  <Td>{formatarTamanho(b.tamanhoBytes)}</Td>
-                  <Td>
-                    <Badge tom={b.status === "concluido" ? "success" : b.status === "parcial" ? "warning" : "danger"}>
-                      {b.status === "concluido" ? "Concluído" : b.status === "parcial" ? "Com ressalva" : "Falhou"}
-                    </Badge>
-                    {b.erro && <span className="block text-[11.5px] text-ink-2">{b.erro}</span>}
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-    </div>
+      <HistoricoDoBackup historico={historico} />
+    </>
+  );
+}
+
+/* ---------------------------- Histórico do back-up --------------------------- */
+
+type RegistroDeBackup = RegistroBackup;
+
+const COLUNAS_BACKUP: ColunaDeLista[] = [
+  { rotulo: "Quando", chave: "quando", tipo: "data", classe: "whitespace-nowrap", formatarFiltro: (v) => dataBR(v) },
+  { rotulo: "Origem", chave: "origem", tipo: "texto" },
+  { rotulo: "Destino", chave: "destino", tipo: "texto" },
+  { rotulo: "Tamanho", chave: "tamanho", tipo: "numero" },
+  { rotulo: "Situação", chave: "situacao", tipo: "texto" },
+];
+
+const rotuloDaOrigem = (b: RegistroDeBackup) => (b.origem === "manual" ? "Pedido na tela" : "Automático");
+const rotuloDaSituacao = (b: RegistroDeBackup) => (b.status === "concluido" ? "Concluído" : b.status === "parcial" ? "Com ressalva" : "Falhou");
+
+const VALORES_ORDEM_BACKUP: Record<string, (b: RegistroDeBackup) => ValorOrdenavel> = {
+  quando: (b) => b.criadoEm,
+  origem: rotuloDaOrigem,
+  destino: (b) => b.destinos.join(", "),
+  tamanho: (b) => b.tamanhoBytes,
+  situacao: rotuloDaSituacao,
+};
+const VALORES_FILTRO_BACKUP: ExtratoresDeFiltro<RegistroDeBackup> = {
+  // O dia do back-up como ISO: o painel do funil escreve dd/MM/aaaa e a ordem é cronológica.
+  quando: (b) => b.criadoEm.slice(0, 10),
+  origem: rotuloDaOrigem,
+  destino: (b) => (b.destinos.length ? b.destinos : ["—"]),
+  situacao: rotuloDaSituacao,
+};
+
+/**
+ * O histórico no cabeçalho do design system (ordenar + funil, guardados por usuário em
+ * `configuracoes.backup`). A lista é curta (20 últimos), então o funil lê as próprias linhas; o Tamanho só ordena (cada pacote tem um tamanho diferente).
+ */
+function HistoricoDoBackup({ historico }: { historico: { data: RegistroBackup[] | undefined; loading: boolean } }) {
+  const filtrosColuna = useFiltrosDeColunaGuardados("configuracoes.backup", Object.keys(VALORES_FILTRO_BACKUP));
+  // O mais recente primeiro, como o banco já entrega.
+  const { ordem, ordenarPor } = useOrdenacaoGuardada("configuracoes.backup", { chave: "quando", sentido: "desc" });
+  const base = historico.data ?? [];
+  const lista = ordenarPorColuna(filtrarPorColunas(base, filtrosColuna.filtros, VALORES_FILTRO_BACKUP), COLUNAS_BACKUP, ordem, VALORES_ORDEM_BACKUP);
+
+  return (
+    <SecaoPainel titulo="Histórico" descricao="Toda cópia que saiu do servidor fica registrada aqui." sangrado>
+      {historico.loading && !historico.data ? (
+        <EsqueletoTabela colunas={COLUNAS_BACKUP.map((c) => c.rotulo)} rotulo="Carregando o histórico de back-up…" linhas={3} />
+      ) : base.length === 0 ? (
+        <EstadoVazio semCartao icone={History} titulo="Nenhum back-up ainda" descricao="Assim que o primeiro for gerado, ele aparece aqui." />
+      ) : (
+        <>
+          <BarraFiltros contagem={`${lista.length} back-up(s)`} filtrosDeColuna={filtrosColuna.ativos} onLimpar={filtrosColuna.limpar} />
+          {lista.length === 0 ? (
+            <EstadoVazio
+              semCartao
+              icone={Search}
+              titulo="Nenhum back-up encontrado."
+              descricao="Nenhum back-up com esses filtros."
+              acao={<Button variant="secondary" onClick={filtrosColuna.limpar}>Limpar filtros</Button>}
+            />
+          ) : (
+            <Table>
+              <CabecalhoDeColuna
+                colunas={COLUNAS_BACKUP}
+                ordem={ordem}
+                onOrdenar={ordenarPor}
+                itens={base}
+                valoresFiltro={VALORES_FILTRO_BACKUP}
+                filtros={filtrosColuna.filtros}
+                onFiltros={filtrosColuna.setFiltros}
+                className={GRUDE_LISTA}
+              />
+              <tbody>
+                {lista.map((b) => (
+                  <Tr key={b.id}>
+                    <Td>
+                      {new Date(b.criadoEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+                      <span className="block text-2xs text-ink-2">{b.arquivo}</span>
+                    </Td>
+                    <Td>{rotuloDaOrigem(b)}</Td>
+                    <Td>{b.destinos.length ? b.destinos.join(", ") : "—"}</Td>
+                    <Td>{formatarTamanho(b.tamanhoBytes)}</Td>
+                    <Td>
+                      <Badge tom={b.status === "concluido" ? "success" : b.status === "parcial" ? "warning" : "danger"}>
+                        {rotuloDaSituacao(b)}
+                      </Badge>
+                      {b.erro && <span className="block text-2xs text-ink-2">{b.erro}</span>}
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </>
+      )}
+    </SecaoPainel>
   );
 }
 
@@ -725,11 +782,8 @@ function SituacaoDoBackup({ situacao }: { situacao: ReturnType<typeof situacaoDo
  */
 function ComoFuncionaOBackup() {
   return (
-    <Card>
-      <CardTitle hint="Leia uma vez. Explica o que o sistema faz sozinho e o que depende de vocês.">
-        Como funciona a proteção dos dados
-      </CardTitle>
-      <div className="space-y-3 text-[13px] leading-relaxed text-ink">
+    <SecaoPainel titulo="Como funciona a proteção dos dados" descricao="Leia uma vez. Explica o que o sistema faz sozinho e o que depende de vocês.">
+      <div className="space-y-3 text-sm leading-relaxed text-ink">
         <p>
           Os dados do sistema ficam num banco de dados na nuvem (o <b>Supabase</b>). Ele faz
           back-up sozinho, todo dia, sem ninguém pedir — e isso resolve o acidente comum:
@@ -763,7 +817,7 @@ function ComoFuncionaOBackup() {
           restaurar. As planilhas vão em <code>.csv</code>, que abre no Excel — dá para conferir
           os dados sem ajuda técnica.
         </p>
-        <div className="rounded-lg border border-line bg-surface-2 p-3">
+        <div className="rounded-lg border border-border bg-muted/40 p-3">
           <p className="font-semibold">A recomendação, em uma linha</p>
           <p className="mt-1">
             Deixe o automático ligado (semanal já atende), aponte para um e-mail que alguém
@@ -777,6 +831,6 @@ function ComoFuncionaOBackup() {
           Direção — o que esta tela faz não depende disso e continua valendo de qualquer forma.
         </p>
       </div>
-    </Card>
+    </SecaoPainel>
   );
 }

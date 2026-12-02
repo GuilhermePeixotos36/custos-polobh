@@ -28,10 +28,11 @@
  * está na tela — salvo ou não.
  */
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { SubGuias } from "@/components/layout/SubGuias";
 import { RichTextField } from "@/components/RichTextField";
-import { Badge, Button, CarregandoTela, Card } from "@/components/ui";
+import { Badge, Button, CarregandoTela } from "@/components/ui";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { JanelaModal, Presenca } from "@/components/padrao/JanelaModal";
 import { IcDownload, IcEye, IcPencil } from "@/components/icons";
 import { BOTAO_NA_FAIXA, CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
 import { htmlParaTexto, textoParaHtml } from "@/domain/clausulaTexto";
@@ -133,9 +134,9 @@ export function ContratosModelosCard() {
 
   if (!pode("contratos.clausulas")) {
     return (
-      <Card>
+      <SecaoPainel>
         <p className="text-sm text-ink-2">Só o Administrador e a Direção de Produção editam as cláusulas padrão dos contratos.</p>
-      </Card>
+      </SecaoPainel>
     );
   }
   if (salvo === null) return <CarregandoTela />;
@@ -261,8 +262,9 @@ export function ContratosModelosCard() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
+    <div>
+      {/* Barra do modelo e das ações: de ponta a ponta no painel, separada das cláusulas por um fio. */}
+      <div className="flex items-center justify-between gap-3 flex-wrap px-5 py-4 border-b border-border">
         <SubGuias
           variante="secundaria"
           rotulo="Modelo de contrato"
@@ -291,11 +293,7 @@ export function ContratosModelosCard() {
         const atual = valor(c.chave, c.padrao);
         const mudou = canonico(c.chave, atual) !== canonico(c.chave, c.padrao);
         return (
-          <Card key={c.chave}>
-            <div className="flex items-center gap-2 mb-3 flex-wrap">
-              <h3 className="font-bold text-sm text-ink tracking-[-0.2px]">{c.titulo}</h3>
-              {mudou && <Badge tom="warning">Alterada</Badge>}
-            </div>
+          <SecaoPainel key={c.chave} titulo={<>{c.titulo}{mudou && <Badge tom="warning">Alterada</Badge>}</>}>
 
             <RichTextField
               somenteLeitura={!editando}
@@ -322,117 +320,133 @@ export function ContratosModelosCard() {
                 dangerouslySetInnerHTML={{ __html: textoParaHtml(geradoDoObjeto, "objeto") }}
               />
             )}
-          </Card>
+          </SecaoPainel>
         );
       })}
 
       {editando && (
-        <div className="sticky bottom-0 z-10 -mx-1 px-1 py-3 bg-bg/90 backdrop-blur-xs border-t border-border-soft flex items-center gap-2 flex-wrap">
+        <div className="sticky bottom-0 z-10 px-5 py-3 bg-bg/90 backdrop-blur-xs border-t border-border-soft flex items-center gap-2 flex-wrap">
           <Button size="sm" onClick={pedirSalvar} disabled={salvando}>Salvar</Button>
           <Button size="sm" variant="secondary" onClick={() => void pedirCancelar()} disabled={salvando}>Cancelar</Button>
         </div>
       )}
 
-      {fluxo &&
-        createPortal(
-          <div className="no-print fixed inset-0 z-60 flex items-center justify-center p-4">
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px]" />
-            {fluxo.etapa === "conferencia" ? (
-              <div className="relative w-full max-w-[860px] max-h-[90vh] bg-surface rounded-card-lg shadow-modal flex flex-col overflow-hidden">
-                <CabecalhoJanela
-                  titulo="Correções da revisão"
-                  subtitulo={`${fluxo.parcial ? "A IA está indisponível; foi aplicada só a correção básica. " : ""}Confira o que foi corrigido antes de salvar.`}
-                />
-                <div className="overflow-y-auto px-5 py-4 space-y-5">
-                  {fluxo.itens.map((i) => (
-                    <div key={`${i.modelo}:${i.chave}`}>
-                      <div className="text-xs font-bold text-ink mb-2">
-                        {ROTULO_MODELO[i.modelo]} — {i.titulo}
-                      </div>
-                      <ul className="mb-3 flex flex-wrap gap-1.5">
-                        {i.correcoes.slice(0, 60).map((x, k) => (
-                          <li key={k} className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-bg px-2.5 py-1 text-xs">
-                            {x.de && <span className="text-danger line-through">{x.de}</span>}
-                            {x.de && x.para && <span className="text-ink-3">→</span>}
-                            {x.para && <span className="font-bold text-success">{x.para}</span>}
-                          </li>
-                        ))}
-                        {i.correcoes.length > 60 && <li className="text-xs text-ink-3 self-center">e mais {i.correcoes.length - 60}…</li>}
-                      </ul>
-                      <div className="grid md:grid-cols-2 gap-3">
-                        <div className="rounded-btn border border-border p-3">
-                          <div className="text-xs font-semibold text-muted-foreground mb-1.5">Como você escreveu</div>
-                          <div className={`text-sm text-ink leading-relaxed ${COMO_NO_DOCUMENTO}`} dangerouslySetInnerHTML={{ __html: textoParaHtml(i.original, i.chave) }} />
-                        </div>
-                        <div className="rounded-btn border border-primary/30 bg-primary-soft/40 p-3">
-                          <div className="text-xs font-semibold text-brand-forte mb-1.5">Revisado</div>
-                          <div className={`text-sm text-ink leading-relaxed ${COMO_NO_DOCUMENTO}`} dangerouslySetInnerHTML={{ __html: textoParaHtml(i.revisado, i.chave) }} />
-                        </div>
-                      </div>
+      {/* Revisão com IA: popup do padrão. O ESC e o X valem como "Voltar", e nada fecha no meio da
+          revisão ou da gravação. */}
+      <Presenca valor={fluxo}>
+        {(f) => f.etapa === "conferencia" ? (
+          <JanelaModal
+            onFechar={salvando ? undefined : () => setFluxo(null)}
+            fecharNoVeu={false}
+            rotulo="Correções da revisão"
+            className="flex max-h-[90vh] w-full max-w-[860px] flex-col overflow-hidden bg-card"
+          >
+            <CabecalhoJanela
+              titulo="Correções da revisão"
+              subtitulo={`${f.parcial ? "A IA está indisponível; foi aplicada só a correção básica. " : ""}Confira o que foi corrigido antes de salvar.`}
+              onFechar={() => setFluxo(null)}
+              fecharDesabilitado={salvando}
+            />
+            <div className="overflow-y-auto px-5 py-4 space-y-5">
+              {f.itens.map((i) => (
+                <div key={`${i.modelo}:${i.chave}`}>
+                  <div className="text-xs font-bold text-ink mb-2">
+                    {ROTULO_MODELO[i.modelo]} — {i.titulo}
+                  </div>
+                  <ul className="mb-3 flex flex-wrap gap-1.5">
+                    {i.correcoes.slice(0, 60).map((x, k) => (
+                      <li key={k} className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-bg px-2.5 py-1 text-xs">
+                        {x.de && <span className="text-danger line-through">{x.de}</span>}
+                        {x.de && x.para && <span className="text-ink-3">→</span>}
+                        {x.para && <span className="font-bold text-success">{x.para}</span>}
+                      </li>
+                    ))}
+                    {i.correcoes.length > 60 && <li className="text-xs text-ink-3 self-center">e mais {i.correcoes.length - 60}…</li>}
+                  </ul>
+                  <div className="grid md:grid-cols-2 gap-3">
+                    <div className="rounded-btn border border-border p-3">
+                      <div className="text-xs font-semibold text-muted-foreground mb-1.5">Como você escreveu</div>
+                      <div className={`text-sm text-ink leading-relaxed ${COMO_NO_DOCUMENTO}`} dangerouslySetInnerHTML={{ __html: textoParaHtml(i.original, i.chave) }} />
                     </div>
-                  ))}
+                    <div className="rounded-btn border border-primary/30 bg-primary-soft/40 p-3">
+                      <div className="text-xs font-semibold text-brand-forte mb-1.5">Revisado</div>
+                      <div className={`text-sm text-ink leading-relaxed ${COMO_NO_DOCUMENTO}`} dangerouslySetInnerHTML={{ __html: textoParaHtml(i.revisado, i.chave) }} />
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 px-5 py-3 border-t border-border shrink-0 flex-wrap">
-                  <Button size="sm" onClick={() => void gravarDaConferencia(true)} disabled={salvando}>
-                    {salvando ? "Salvando…" : "Salvar com as correções"}
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void gravarDaConferencia(false)} disabled={salvando}>
-                    Salvar como escrevi
-                  </Button>
-                  <Button size="sm" variant="text" onClick={() => setFluxo(null)} disabled={salvando}>
-                    Voltar a editar
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="relative w-full max-w-[460px] bg-surface rounded-card-lg shadow-modal p-6">
-                <h3 className="font-bold text-base text-ink">Revisar o texto com IA?</h3>
-                <p className="text-sm text-ink-2 mt-1.5">
-                  {fluxo.etapa === "revisando"
-                    ? "Revisando o que você alterou…"
-                    : "A IA corrige só ortografia, acentuação e pontuação do que você alterou, e você vê cada correção antes de salvar."}
-                </p>
-                <div className="flex items-center gap-2 mt-5 flex-wrap">
-                  <Button size="sm" onClick={() => void revisarComIa()} disabled={fluxo.etapa === "revisando" || salvando}>
-                    {fluxo.etapa === "revisando" ? "Revisando…" : "Revisar com IA"}
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void gravarTextos(rascunho)} disabled={fluxo.etapa === "revisando" || salvando}>
-                    {salvando ? "Salvando…" : "Salvar sem revisar"}
-                  </Button>
-                  <Button size="sm" variant="text" onClick={() => setFluxo(null)} disabled={fluxo.etapa === "revisando" || salvando}>
-                    Voltar
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>,
-          document.body,
-        )}
-
-      {previa &&
-        createPortal(
-          <div className="no-print fixed inset-0 z-60 flex items-center justify-center p-4">
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setPrevia(null)} />
-            <div className="relative w-full max-w-[980px] h-[92vh] bg-surface rounded-card-lg shadow-modal flex flex-col overflow-hidden">
-              <CabecalhoJanela
-                titulo={`Contrato ${ROTULO_MODELO[modelo]} — exemplo`}
-                onFechar={() => setPrevia(null)}
-                acoes={
-                  <>
-                    <a href={previa.url} target="_blank" rel="noopener" className={BOTAO_NA_FAIXA}>
-                      Abrir em nova aba
-                    </a>
-                    <a href={previa.url} download={previa.nome} className={BOTAO_NA_FAIXA}>
-                      <IcDownload width={14} height={14} /> Baixar PDF
-                    </a>
-                  </>
-                }
-              />
-              <iframe title="Visualização do contrato" src={previa.url} className="flex-1 w-full rounded-b-card-lg" />
+              ))}
             </div>
-          </div>,
-          document.body,
+            <div className="flex items-center gap-2 px-5 py-3 border-t border-border-soft shrink-0 flex-wrap">
+              <Button size="sm" onClick={() => void gravarDaConferencia(true)} disabled={salvando}>
+                {salvando ? "Salvando…" : "Salvar com as correções"}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => void gravarDaConferencia(false)} disabled={salvando}>
+                Salvar como escrevi
+              </Button>
+              <Button size="sm" variant="text" onClick={() => setFluxo(null)} disabled={salvando}>
+                Voltar a editar
+              </Button>
+            </div>
+          </JanelaModal>
+        ) : (
+          <JanelaModal
+            onFechar={f.etapa === "revisando" || salvando ? undefined : () => setFluxo(null)}
+            fecharNoVeu={false}
+            rotulo="Revisar o texto com IA?"
+            className="flex w-full max-w-[460px] flex-col overflow-hidden bg-card"
+          >
+            <CabecalhoJanela
+              titulo="Revisar o texto com IA?"
+              onFechar={() => setFluxo(null)}
+              fecharDesabilitado={f.etapa === "revisando" || salvando}
+            />
+            <div className="px-6 py-5">
+              <p className="text-sm text-ink-2">
+                {f.etapa === "revisando"
+                  ? "Revisando o que você alterou…"
+                  : "A IA corrige só ortografia, acentuação e pontuação do que você alterou, e você vê cada correção antes de salvar."}
+              </p>
+              <div className="flex items-center gap-2 mt-5 flex-wrap">
+                <Button size="sm" onClick={() => void revisarComIa()} disabled={f.etapa === "revisando" || salvando}>
+                  {f.etapa === "revisando" ? "Revisando…" : "Revisar com IA"}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void gravarTextos(rascunho)} disabled={f.etapa === "revisando" || salvando}>
+                  {salvando ? "Salvando…" : "Salvar sem revisar"}
+                </Button>
+                <Button size="sm" variant="text" onClick={() => setFluxo(null)} disabled={f.etapa === "revisando" || salvando}>
+                  Voltar
+                </Button>
+              </div>
+            </div>
+          </JanelaModal>
         )}
+      </Presenca>
+
+      <Presenca valor={previa}>
+        {(p) => (
+          <JanelaModal
+            onFechar={() => setPrevia(null)}
+            rotulo={`Contrato ${ROTULO_MODELO[modelo]} — exemplo`}
+            className="flex h-[92vh] w-full max-w-[980px] flex-col overflow-hidden bg-card"
+          >
+            <CabecalhoJanela
+              titulo={`Contrato ${ROTULO_MODELO[modelo]} — exemplo`}
+              onFechar={() => setPrevia(null)}
+              acoes={
+                <>
+                  <a href={p.url} target="_blank" rel="noopener" className={BOTAO_NA_FAIXA}>
+                    Abrir em nova aba
+                  </a>
+                  <a href={p.url} download={p.nome} className={BOTAO_NA_FAIXA}>
+                    <IcDownload width={14} height={14} /> Baixar PDF
+                  </a>
+                </>
+              }
+            />
+            <iframe title="Visualização do contrato" src={p.url} className="flex-1 w-full" />
+          </JanelaModal>
+        )}
+      </Presenca>
     </div>
   );
 }

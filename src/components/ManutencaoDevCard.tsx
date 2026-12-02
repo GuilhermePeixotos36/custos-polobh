@@ -11,7 +11,8 @@
  * outra aqui — quem tem acesso ao SQL já tem acesso a tudo de qualquer jeito.
  */
 import { useEffect, useState } from "react";
-import { Button, Card, CardTitle, Field, Input } from "@/components/ui";
+import { Button, Field, Input } from "@/components/ui";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
 import { repo } from "@/data";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
@@ -88,10 +89,7 @@ function ManutencaoDev() {
   };
 
   return (
-    <Card>
-      <CardTitle hint="Visível só para o desenvolvedor (Administrador). Protegido por uma senha própria, diferente da senha de login.">
-        Manutenção do desenvolvedor
-      </CardTitle>
+    <SecaoPainel titulo="Manutenção do desenvolvedor" descricao="Visível só para o desenvolvedor (Administrador). Protegido por uma senha própria, diferente da senha de login.">
 
       {temSenha === null ? (
         <div className="text-sm text-ink-3">Carregando…</div>
@@ -127,11 +125,11 @@ function ManutencaoDev() {
                 usuários, áreas, empresas do grupo, configurações nem as listas padrão do check-list.
               </p>
               <label className="flex items-center gap-2 text-xs font-bold text-ink-2">
-                <input type="checkbox" className="h-4 w-4 accent-primary" checked={cadastros} onChange={(e) => setCadastros(e.target.checked)} />
+                <input type="checkbox" className="h-4 w-4 accent-brand" checked={cadastros} onChange={(e) => setCadastros(e.target.checked)} />
                 Apagar também clientes e fornecedores
               </label>
               <label className="flex items-center gap-2 text-xs font-bold text-ink-2">
-                <input type="checkbox" className="h-4 w-4 accent-primary" checked={historico} onChange={(e) => setHistorico(e.target.checked)} />
+                <input type="checkbox" className="h-4 w-4 accent-brand" checked={historico} onChange={(e) => setHistorico(e.target.checked)} />
                 Apagar também o histórico (logs, e-mails, chamados, registros de back-up)
               </label>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -154,6 +152,6 @@ function ManutencaoDev() {
           )}
         </div>
       )}
-    </Card>
+    </SecaoPainel>
   );
 }
