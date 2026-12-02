@@ -28,7 +28,8 @@ import { NotifDot } from "@/components/NotifDot";
 import { useAnexosChecklist } from "@/hooks/useAnexosChecklist";
 import { destacarElemento, idAncoraPendencia } from "@/lib/destaque";
 import type { Pendencia } from "@/domain/pendencias";
-import { CabecalhoColuna, FiltroLista, type DirecaoOrdem } from "@/components/FiltroColuna";
+import { CabecalhoDeColuna, type ColunaDeLista } from "@/components/padrao/CabecalhoDeColuna";
+import type { ExtratoresDeFiltro, FiltrosDeColuna } from "@/components/padrao/filtrosColuna";
 import {
   agruparPorData,
   atrasoNaConclusao,
@@ -100,9 +101,9 @@ const MOTIVO_PENDENCIA: Record<string, string> = {
 const ORDEM_MOTIVOS = ["checklist.atrasado", "checklist.vencendo", "checklist.observacao"];
 
 /** Colunas que ordenam (cabeçalho com ↑ ↓). */
+type DirecaoOrdem = "asc" | "desc";
 type ColunaOrdem = "tarefa" | "responsavel" | "prevista" | "conclusao" | "status";
 const SEM_RESPONSAVEL = "__sem__";
-const STATUS_EXIBIDOS: StatusExibido[] = ["Pendente", "Atrasado", "Concluído", "Não se aplica"];
 /** Faixas do filtro da Data Prevista — as mesmas das pílulas do resumo. */
 const FAIXAS_PRAZO: { valor: SituacaoPrazo; rotulo: string }[] = [
   { valor: "atrasado", rotulo: "Atrasadas" },
@@ -113,6 +114,27 @@ const FAIXAS_PRAZO: { valor: SituacaoPrazo; rotulo: string }[] = [
   { valor: "encerrado", rotulo: "Encerradas (concluídas ou não se aplica)" },
 ];
 const ORDEM_STATUS: Record<StatusExibido, number> = { Atrasado: 0, Pendente: 1, Concluído: 2, "Não se aplica": 3 };
+
+/**
+ * As colunas no cabeçalho do padrão (ordenar + funil), na MESMA grade das linhas.
+ *
+ * As duas primeiras (seleção e movimento) e a última (recolher/excluir) são ferramentas, não
+ * dados: sem `chave`, não ordenam nem filtram. No celular elas somem, como na grade das linhas.
+ * `tipo` fica "texto" em todas de propósito: o primeiro clique da main é sempre crescente, e o
+ * padrão começaria as datas pelo maior. A comparação em si é a do `comparar`, aqui embaixo.
+ */
+const COLUNAS_CABECALHO: ColunaDeLista[] = [
+  { rotulo: "Seleção", conteudo: <span className="sr-only">Seleção</span>, classe: "max-md:hidden !px-0" },
+  { rotulo: "Mover", conteudo: <span className="sr-only">Mover</span>, classe: "max-md:hidden !px-0" },
+  { rotulo: "Tarefa", chave: "tarefa", classe: "!px-0" },
+  { rotulo: "Responsável", chave: "responsavel", classe: "!px-0" },
+  { rotulo: "Data Prevista", chave: "prevista", classe: "!px-0", formatarFiltro: (v) => FAIXAS_PRAZO.find((f) => f.valor === v)?.rotulo ?? v },
+  { rotulo: "Data de Conclusão", chave: "conclusao", classe: "!px-0" },
+  { rotulo: "Status", chave: "status", classe: "!px-0" },
+  { rotulo: "Ações", conteudo: <span className="sr-only">Ações</span>, classe: "max-md:hidden !px-0" },
+];
+// A "Data Prevista" filtra pela SITUAÇÃO do prazo (atrasada, vence hoje…), não pelo dia: é o que
+// as pílulas do resumo e o funil da main já faziam; a ordenação da coluna segue pela data.
 
 interface Props {
   checklist: Checklist;
@@ -223,6 +245,36 @@ export function ChecklistProjeto({
   };
   const ordenarPor = (coluna: ColunaOrdem) =>
     setOrdem((o) => (o?.coluna !== coluna ? { coluna, dir: "asc" } : o.dir === "asc" ? { coluna, dir: "desc" } : null));
+  /*
+   * O CABEÇALHO DO PADRÃO (ordenar + funil) sobre o estado GUARDADO DA MAIN.
+   *
+   * O `CabecalhoDeColuna` fala `FiltrosDeColuna` (coluna → valores marcados) e `EstadoOrdenacao`;
+   * a vista guardada de cada pessoa continua nas chaves `checklist.filtroResp/filtroStatus/
+   * filtroPrazo/ordem`, para ninguém perder a escolha na troca. Aqui só se traduz de um formato
+   * para o outro: o "(sem responsável)" é o "(vazio)" do padrão (texto vazio), e a ordem "nenhuma"
+   * (que devolve a lista à ordem arrumada, a única em que se pode mover tarefa) vira uma chave
+   * que nenhuma coluna tem — o cabeçalho então não marca coluna nenhuma.
+   */
+  const filtrosDeColuna = useMemo<FiltrosDeColuna>(() => {
+    const f: Record<string, string[]> = {};
+    if (filtroResp !== null) f.responsavel = [...filtroResp].map((v) => (v === SEM_RESPONSAVEL ? "" : v));
+    if (filtroStatus !== null) f.status = [...filtroStatus];
+    if (filtroPrazo !== null) f.prevista = [...filtroPrazo];
+    return f;
+  }, [filtroResp, filtroStatus, filtroPrazo]);
+  const aoFiltrarColuna = (f: FiltrosDeColuna) => {
+    setFiltroResp(f.responsavel ? new Set(f.responsavel.map((v) => (v === "" ? SEM_RESPONSAVEL : v))) : null);
+    setFiltroStatus(f.status ? new Set(f.status as StatusExibido[]) : null);
+    setFiltroPrazo(f.prevista ? new Set(f.prevista as SituacaoPrazo[]) : null);
+  };
+  const extratoresDoFiltro = useMemo<ExtratoresDeFiltro<ItemChecklist>>(
+    () => ({
+      responsavel: (i) => i.responsavel,
+      status: (i) => statusExibido(i, hoje),
+      prevista: (i) => situacaoPrazo(i, hoje),
+    }),
+    [hoje]
+  );
   // Edição em lote: status e prazo das tarefas marcadas.
   const [prazoEmLote, setPrazoEmLote] = useState("");
   /** Id da última tarefa criada aqui — recebe o foco assim que aparece. */
@@ -379,23 +431,6 @@ export function ChecklistProjeto({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checklist.itens, agrupamento]);
 
-
-  /** Opções dos funis, com a contagem de cada valor na lista inteira. */
-  const opcoesResp = useMemo(() => {
-    const conta = new Map<string, number>();
-    for (const i of checklist.itens) conta.set(i.responsavel || SEM_RESPONSAVEL, (conta.get(i.responsavel || SEM_RESPONSAVEL) ?? 0) + 1);
-    return [...conta.entries()]
-      .sort(([a], [b]) => (a === SEM_RESPONSAVEL ? 1 : b === SEM_RESPONSAVEL ? -1 : a.localeCompare(b, "pt-BR")))
-      .map(([valor, contagem]) => ({ valor, contagem, rotulo: valor === SEM_RESPONSAVEL ? "(sem responsável)" : valor }));
-  }, [checklist.itens]);
-  const opcoesStatus = useMemo(
-    () => STATUS_EXIBIDOS.map((v) => ({ valor: v, rotulo: v, contagem: checklist.itens.filter((i) => statusExibido(i, hoje) === v).length })),
-    [checklist.itens, hoje]
-  );
-  const opcoesPrazo = useMemo(
-    () => FAIXAS_PRAZO.map((f) => ({ ...f, contagem: checklist.itens.filter((i) => situacaoPrazo(i, hoje) === f.valor).length })),
-    [checklist.itens, hoje]
-  );
 
   /** As etapas da lista, na ordem do processo — alimentam o seletor do item. */
   const etapasExistentes = useMemo(() => {
@@ -622,21 +657,21 @@ export function ChecklistProjeto({
             Clicar num quadro filtra a lista por ele; clicar de novo tira o filtro. */}
         <div className="flex flex-wrap items-stretch gap-x-6 gap-y-3">
           <div className="min-w-[230px] flex-1 basis-[230px] max-w-md">
-            <div className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-ink-3">Progresso</div>
+            <div className="text-2xs font-bold text-ink-3">Progresso</div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-[22px] font-extrabold leading-none text-ink tabular-nums">
+              <span className="text-xl font-bold leading-none text-ink tabular-nums">
                 {resumo.concluidos}
                 <span className="text-ink-3">/{resumo.contam}</span>
               </span>
-              <span className="text-[13px] font-bold text-ink-2">tarefas concluídas</span>
-              <span className="ml-auto text-[14px] font-extrabold text-primary-dark tabular-nums">
+              <span className="text-sm font-bold text-ink-2">tarefas concluídas</span>
+              <span className="ml-auto text-sm font-bold text-brand-forte tabular-nums">
                 {Math.round(resumo.progresso * 100)}%
               </span>
             </div>
             <div className="mt-1.5">
               <ProgressBar value={resumo.progresso * 100} />
             </div>
-            <div className="mt-1 text-[11px] font-semibold leading-tight text-ink-3">
+            <div className="mt-1 text-2xs font-semibold leading-tight text-ink-3">
               {resumo.total} no total
               {resumo.naoSeAplica > 0 &&
                 ` · ${resumo.naoSeAplica} ${resumo.naoSeAplica === 1 ? "não se aplica e fica" : "não se aplicam e ficam"} fora da conta`}
@@ -671,7 +706,7 @@ export function ChecklistProjeto({
         {/* Só aparece quando a lista padrão ganhou itens depois deste projeto. */}
         {podeEditar && itensNovosNoModelo > 0 && onSincronizar && (
           <div className="mt-3 flex items-center gap-3 flex-wrap rounded-btn border border-primary bg-primary-soft px-3 py-2">
-            <span className="text-[12.5px] font-bold text-primary-dark">
+            <span className="text-xs font-bold text-brand-forte">
               A lista padrão ganhou {itensNovosNoModelo}{" "}
               {itensNovosNoModelo === 1 ? "tarefa nova" : "tarefas novas"} desde que este check-list foi criado.
             </span>
@@ -707,7 +742,7 @@ export function ChecklistProjeto({
           />
         )}
         <Select
-          className="!h-9 !w-auto !text-[13px]"
+          className="!h-9 !w-auto !text-sm"
           value={agrupamento}
           onChange={(e) => setAgrupamento(e.target.value as Agrupamento)}
           aria-label="Agrupar tarefas"
@@ -718,7 +753,7 @@ export function ChecklistProjeto({
 
         {podeEditar && visiveis.length > 0 && (
           <label
-            className="inline-flex h-9 items-center gap-2 rounded-btn px-2 text-[13px] font-bold text-ink cursor-pointer hover:bg-[#F1F2F5]"
+            className="inline-flex h-9 items-center gap-2 rounded-btn px-2 text-sm font-bold text-ink cursor-pointer hover:bg-muted"
             title={
               podeExcluir
                 ? "Marque as tarefas para mudar o status, o prazo ou excluir várias de uma vez"
@@ -729,7 +764,7 @@ export function ChecklistProjeto({
               type="checkbox"
               checked={todasMarcadas}
               onChange={(e) => alternarMarca(idsVisiveis, e.target.checked)}
-              className="h-4 w-4 accent-[#F2820D]"
+              className="h-4 w-4 accent-brand"
             />
             Selecionar todas
           </label>
@@ -737,14 +772,14 @@ export function ChecklistProjeto({
 
         {podeEditar && marcadas.length > 0 && (
           <>
-            <span className="inline-flex items-center gap-2 text-[13px] font-extrabold text-primary-dark">
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-brand-forte">
               <span className="tabular-nums">
                 {marcadas.length} {marcadas.length === 1 ? "selecionada" : "selecionadas"}
               </span>
               <button
                 type="button"
                 onClick={() => setSelecionadas(new Set())}
-                className="rounded px-1 text-[12.5px] font-bold text-ink-2 underline decoration-dotted underline-offset-2 hover:text-ink input-focus"
+                className="rounded px-1 text-xs font-bold text-ink-2 underline decoration-dotted underline-offset-2 hover:text-ink input-focus"
               >
                 limpar
               </button>
@@ -756,7 +791,7 @@ export function ChecklistProjeto({
                 value=""
                 onChange={(e) => e.target.value && void statusEmLote(e.target.value as StatusChecklist)}
                 aria-label="Mudar o status das tarefas selecionadas"
-                className="h-full cursor-pointer appearance-none bg-transparent bg-no-repeat pl-2.5 pr-8 text-[13px] font-bold text-ink outline-none"
+                className="h-full cursor-pointer appearance-none bg-transparent bg-no-repeat pl-2.5 pr-8 text-sm font-bold text-ink outline-none"
                 style={{ backgroundImage: SETA_LISTA, backgroundPosition: "right 10px center" }}
               >
                 <option value="">Mudar para…</option>
@@ -774,7 +809,7 @@ export function ChecklistProjeto({
                 value={prazoEmLote}
                 onChange={(e) => setPrazoEmLote(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && prazoEmLoteAplicar()}
-                className="h-full bg-transparent px-2.5 text-[13px] font-bold text-ink outline-none"
+                className="h-full bg-transparent px-2.5 text-sm font-bold text-ink outline-none"
                 aria-label="Nova data prevista das tarefas selecionadas"
                 title="Nova data prevista para as selecionadas"
               />
@@ -782,7 +817,7 @@ export function ChecklistProjeto({
                 type="button"
                 disabled={!prazoEmLote}
                 onClick={prazoEmLoteAplicar}
-                className="h-full border-l-[1.5px] border-[#D6D9E0] px-3 text-[13px] font-bold text-primary-dark hover:bg-primary-soft disabled:cursor-not-allowed disabled:text-ink-3 disabled:hover:bg-transparent"
+                className="h-full border-l-[1.5px] border-input px-3 text-sm font-bold text-brand-forte hover:bg-primary-soft disabled:cursor-not-allowed disabled:text-ink-3 disabled:hover:bg-transparent"
               >
                 Aplicar
               </button>
@@ -802,12 +837,22 @@ export function ChecklistProjeto({
             Limpar filtros e ordenação
           </Button>
         )}
+        {/* A BUSCA DA TAREFA FICA À VISTA (design system 2.0): na main ela morava no funil da coluna
+            Tarefa; o funil do padrão filtra por valores, e texto livre pede um campo. Não é
+            guardada (a busca nunca foi), e limpar os filtros limpa também a busca. */}
+        <Input
+          value={buscaTarefa}
+          onChange={(e) => setBuscaTarefa(e.target.value)}
+          placeholder="Buscar tarefa"
+          aria-label="Buscar tarefa"
+          className="!h-9 !w-48 ml-auto"
+        />
         <button
           type="button"
           onClick={() => setVerRecolhidas((v) => !v)}
           disabled={!verRecolhidas && recolhidas === 0}
           title="Mostra as tarefas concluídas e as que foram recolhidas da lista"
-          className="ml-auto inline-flex items-center gap-1.5 text-[13px] font-bold text-ink-2 hover:text-ink disabled:opacity-50 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-1.5 text-sm font-bold text-ink-2 hover:text-ink disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {verRecolhidas ? <IcEyeOff width={16} height={16} /> : <IcEye width={16} height={16} />}
           {verRecolhidas ? "Esconder recolhidas" : `Ver recolhidas (${recolhidas})`}
@@ -822,26 +867,29 @@ export function ChecklistProjeto({
       {/* Cabeçalho ÚNICO da tabela (26/11/2026): cada coluna com ordenar (↑ ↓) e funil de filtro,
           como no Excel. Ordenar vale dentro de cada grupo; enquanto há ordenação, mover à mão
           fica desligado (a ordem da tela não seria a ordem gravada).
-          GRUDA LOGO ABAIXO DO CABEÇALHO DA PÁGINA (27/11/2026). Estava em `top-0`
-          com a mesma camada do cabeçalho da página: ao rolar, os nomes das colunas
-          subiam por cima do título e das abas do projeto. Agora a posição é a
-          barra do topo + o cabeçalho da página (medidos, como no `Th`), numa
-          camada abaixo da dele. */}
+          GRUDA LOGO ABAIXO DO CABEÇALHO DA PÁGINA (27/11/2026): faz parte do bloco
+          congelado do topo (acima), que já fica abaixo da barra e do título. */}
       {checklist.itens.length > 0 && (
-        <div className={cx(GRADE_COLUNAS, "max-md:flex max-md:flex-wrap rounded-card border border-border bg-[#FAFAFB] px-4 py-2 text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-ink-3")}>
-          <span className="max-md:hidden" />
-          <span className="max-md:hidden" />
-          <CabecalhoColuna rotulo="Tarefa" ordem={ordem?.coluna === "tarefa" ? ordem.dir : null} onOrdenar={() => ordenarPor("tarefa")}
-            filtro={<FiltroLista rotulo="Tarefa" opcoes={[]} selecionados={null} onChange={() => {}} busca={buscaTarefa} onBusca={setBuscaTarefa} />} />
-          <CabecalhoColuna rotulo="Responsável" ordem={ordem?.coluna === "responsavel" ? ordem.dir : null} onOrdenar={() => ordenarPor("responsavel")}
-            filtro={<FiltroLista rotulo="Responsável" opcoes={opcoesResp} selecionados={filtroResp} onChange={setFiltroResp} />} />
-          <CabecalhoColuna rotulo="Data Prevista" ordem={ordem?.coluna === "prevista" ? ordem.dir : null} onOrdenar={() => ordenarPor("prevista")}
-            filtro={<FiltroLista rotulo="Data Prevista" opcoes={opcoesPrazo} selecionados={filtroPrazo} onChange={setFiltroPrazo} />} />
-          <CabecalhoColuna rotulo="Data de Conclusão" ordem={ordem?.coluna === "conclusao" ? ordem.dir : null} onOrdenar={() => ordenarPor("conclusao")} />
-          <CabecalhoColuna rotulo="Status" ordem={ordem?.coluna === "status" ? ordem.dir : null} onOrdenar={() => ordenarPor("status")}
-            filtro={<FiltroLista rotulo="Status" opcoes={opcoesStatus} selecionados={filtroStatus} onChange={setFiltroStatus} alinharDireita />} />
-          <span className="max-md:hidden" />
-        </div>
+        /* A tabela só carrega o cabeçalho (`<thead>` do padrão): as linhas são cartões por etapa, e
+           não `<tr>`. O `<thead>` vira bloco e a linha da tabela, a MESMA grade das tarefas
+           (`GRADE_COLUNAS`, repetida aqui em classes de `tr` porque o Tailwind lê a classe inteira) — assim Responsável, Prazo e Status ficam na mesma vertical em todas
+           as etapas. O topo inteiro já é congelado pelo bloco acima, então o cabeçalho não grude
+           por conta própria (um `sticky` aqui dentro não teria onde grudar). */
+        <table className="lista-matriz block w-full overflow-hidden rounded-card border border-border">
+          <CabecalhoDeColuna<ItemChecklist>
+            colunas={COLUNAS_CABECALHO}
+            ordem={ordem ? { chave: ordem.coluna, sentido: ordem.dir } : { chave: "", sentido: "asc" }}
+            onOrdenar={(coluna) => coluna.chave && ordenarPor(coluna.chave as ColunaOrdem)}
+            itens={checklist.itens}
+            valoresFiltro={extratoresDoFiltro}
+            filtros={filtrosDeColuna}
+            onFiltros={aoFiltrarColuna}
+            className={cx(
+              "block [&>tr]:bg-navy [&>tr]:px-4 max-md:[&>tr]:flex max-md:[&>tr]:flex-wrap md:[&>tr]:grid",
+              "md:[&>tr]:grid-cols-[22px_60px_minmax(0,1fr)_170px_130px_170px_130px_56px] md:[&>tr]:gap-x-3 md:[&>tr]:items-center"
+            )}
+          />
+        </table>
       )}
       </div>
 
@@ -870,7 +918,7 @@ export function ChecklistProjeto({
               <SecaoEtapa key={bloco.chave} id={`etapa:${bloco.chave}`} ordenavel={podeEditar && agrupamento === "etapa" && !ordem}>
                 {(alcaEtapa) => (
                   <>
-                    <header className="flex items-center gap-2 px-4 py-2.5 bg-[#FAFAFB] border-b border-border-soft">
+                    <header className="flex items-center gap-2 px-4 py-2.5 bg-muted/40 border-b border-border-soft">
                       {podeEditar && (
                         <input
                           type="checkbox"
@@ -878,7 +926,7 @@ export function ChecklistProjeto({
                           onChange={(e) => alternarMarca(idsDoBloco, e.target.checked)}
                           title="Selecionar as tarefas desta etapa"
                           aria-label={`Selecionar as tarefas de ${bloco.titulo}`}
-                          className="h-4 w-4 accent-[#F2820D] shrink-0"
+                          className="h-4 w-4 accent-brand shrink-0"
                         />
                       )}
                       {agrupamento === "data" && <IcCalendar width={15} height={15} className="text-ink-3 shrink-0" />}
@@ -901,11 +949,11 @@ export function ChecklistProjeto({
                       {agrupamento === "etapa" && podeEditar && bloco.chave !== SEM_ETAPA ? (
                         <NomeDaEtapa nome={bloco.titulo} onRenomear={(nome) => void renomearEtapa(bloco.chave, nome)} />
                       ) : (
-                        <h3 className="text-[12.5px] font-extrabold uppercase tracking-[0.06em] text-ink-2 truncate">
+                        <h3 className="text-xs font-bold text-ink-2 truncate">
                           {bloco.titulo}
                         </h3>
                       )}
-                      <span className="ml-auto shrink-0 text-[11.5px] font-bold text-ink-3 tabular-nums">
+                      <span className="ml-auto shrink-0 text-2xs font-bold text-ink-3 tabular-nums">
                         {progresso.feitas} de {progresso.contam}
                       </span>
                     </header>
@@ -946,7 +994,7 @@ export function ChecklistProjeto({
                                   agrupamento === "data" ? { dataLimite: bloco.chave } : { etapa: bloco.chave === SEM_ETAPA ? "" : bloco.chave }
                                 )
                               }
-                              className="w-full text-left px-4 py-2 text-[12.5px] font-bold text-ink-3 hover:bg-[#FCFCFD] hover:text-primary-dark inline-flex items-center gap-1.5"
+                              className="w-full text-left px-4 py-2 text-xs font-bold text-ink-3 hover:bg-muted/40 hover:text-brand-forte inline-flex items-center gap-1.5"
                             >
                               <IcPlus width={14} height={14} />
                               {agrupamento === "data"
@@ -1139,7 +1187,7 @@ function ItemCard({
       style={{ transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }}
       id={idAncoraPendencia(item.id)}
       className={cx(
-        "group relative px-4 py-2.5 transition-colors hover:bg-[#FCFCFD]",
+        "group relative px-4 py-2.5 transition-colors hover:bg-muted/40",
         // Atrasada ganha um fio vermelho na lateral, não uma borda inteira.
         situacao === "atrasado" && "before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-danger",
         item.oculto && "opacity-60",
@@ -1157,7 +1205,7 @@ function ItemCard({
               checked={selecionada}
               onChange={(e) => onSelecionar(e.target.checked)}
               aria-label={`Selecionar a tarefa ${item.titulo || "sem título"}`}
-              className="h-4 w-4 accent-[#F2820D]"
+              className="h-4 w-4 accent-brand"
             />
           )}
         </span>
@@ -1195,7 +1243,7 @@ function ItemCard({
           {editandoTitulo ? (
             <Input
               autoFocus
-              className={cx("!h-8 !px-2 !text-[14px] !font-bold w-full", fechado && "line-through")}
+              className={cx("!h-8 !px-2 !text-sm !font-bold w-full", fechado && "line-through")}
               sugestoes={sugestoesTitulo}
               value={titulo}
               placeholder="Descreva a tarefa"
@@ -1218,7 +1266,7 @@ function ItemCard({
               disabled={!podeEditar}
               onClick={() => setEditandoTitulo(true)}
               className={cx(
-                "group/titulo flex w-full items-start gap-1.5 text-left text-[14px] font-bold leading-snug rounded-btn border border-transparent px-1.5 -mx-1.5 py-[3px] input-focus",
+                "group/titulo flex w-full items-start gap-1.5 text-left text-sm font-bold leading-snug rounded-btn border border-transparent px-1.5 -mx-1.5 py-[3px] input-focus",
                 podeEditar && "hover:border-primary hover:bg-surface cursor-text",
                 fechado ? "line-through text-ink-3" : "text-ink",
                 !item.titulo && "text-ink-3 font-semibold italic"
@@ -1231,7 +1279,7 @@ function ItemCard({
                 <IcPencil
                   width={13}
                   height={13}
-                  className="mt-[3px] shrink-0 text-ink-3 opacity-0 group-hover:opacity-70 group-hover/titulo:text-primary-dark group-hover/titulo:opacity-100 max-md:opacity-70 transition-opacity"
+                  className="mt-[3px] shrink-0 text-ink-3 opacity-0 group-hover:opacity-70 group-hover/titulo:text-brand-forte group-hover/titulo:opacity-100 max-md:opacity-70 transition-opacity"
                   aria-hidden
                 />
               )}
@@ -1242,7 +1290,7 @@ function ItemCard({
           {editandoDescricao ? (
             <Input
               autoFocus
-              className="!h-7 !px-2 !text-[12.5px] w-full mt-0.5"
+              className="!h-7 !px-2 !text-xs w-full mt-0.5"
               value={descricao}
               placeholder="O que precisa ser feito"
               onChange={(e) => setDescricao(e.target.value)}
@@ -1262,7 +1310,7 @@ function ItemCard({
               disabled={!podeEditar}
               onClick={() => setEditandoDescricao(true)}
               className={cx(
-                "block w-full text-left text-[12.5px] leading-snug rounded-btn border border-transparent px-1.5 -mx-1.5 py-px mt-0.5 input-focus",
+                "block w-full text-left text-xs leading-snug rounded-btn border border-transparent px-1.5 -mx-1.5 py-px mt-0.5 input-focus",
                 fechado ? "text-ink-3" : "text-ink-2",
                 podeEditar && "hover:border-primary hover:bg-surface cursor-text"
               )}
@@ -1273,7 +1321,7 @@ function ItemCard({
           ) : null}
 
           {/* Linha de apoio da tarefa: etapa (mover por seletor), avisos e convites. */}
-          <div className="mt-1 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12.5px]">
+          <div className="mt-1 flex items-center gap-x-3 gap-y-1 flex-wrap text-xs">
             {etapas.length > 0 && (
               <CampoLista
                 titulo="Etapa"
@@ -1282,7 +1330,7 @@ function ItemCard({
                 podeEditar={podeEditar}
                 valor={item.etapa}
                 onChange={(etapa) => onAlterar({ etapa })}
-                className="max-w-[16rem] !h-[24px] !border-transparent !bg-[#F1F2F5] !text-[11.5px] !text-ink-2 hover:!border-primary"
+                className="max-w-[16rem] !h-[24px] !border-transparent !bg-muted !text-2xs !text-ink-2 hover:!border-primary"
               >
                 <option value="">Sem etapa</option>
                 {etapas.map((e) => (
@@ -1295,7 +1343,7 @@ function ItemCard({
             {aviso && situacao !== "atrasado" && <Badge tom={aviso.tom}>{aviso.rotulo}</Badge>}
             {recolhidaAberta && <Badge tom="neutral">Recolhida</Badge>}
             {item.dataManual && (
-              <span className="text-[11px] font-bold text-ink-3" title="O recálculo de prazos não altera esta data">
+              <span className="text-2xs font-bold text-ink-3" title="O recálculo de prazos não altera esta data">
                 data à mão
               </span>
             )}
@@ -1304,7 +1352,7 @@ function ItemCard({
               ORDEM_MOTIVOS.filter((m) => motivos.includes(m)).map((m) => (
                 <span
                   key={m}
-                  className="inline-flex items-center gap-1.5 rounded-pill bg-danger px-2 py-[3px] text-[11px] font-extrabold leading-none text-white"
+                  className="inline-flex items-center gap-1.5 rounded-pill bg-danger px-2 py-[3px] text-2xs font-bold leading-none text-white"
                   title="Pendência sua nesta tarefa"
                 >
                   {MOTIVO_PENDENCIA[m]}
@@ -1317,7 +1365,7 @@ function ItemCard({
               <button
                 type="button"
                 onClick={() => setEditandoDescricao(true)}
-                className="font-bold text-ink-3 hover:text-primary-dark rounded px-1 -mx-1 input-focus opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100 transition-opacity"
+                className="font-bold text-ink-3 hover:text-brand-forte rounded px-1 -mx-1 input-focus opacity-0 group-hover:opacity-100 focus:opacity-100 max-md:opacity-100 transition-opacity"
               >
                 + descrição
               </button>
@@ -1354,7 +1402,7 @@ function ItemCard({
         {/* ---- Responsável · Data de Conclusão · Status ----
             Em tela larga são colunas da grade; no celular descem juntas, em
             linha, embaixo da tarefa. */}
-        <div className="col-span-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] md:contents">
+        <div className="col-span-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs md:contents">
           <div className="min-w-0 max-md:w-[13rem]">
             <CampoLista
               titulo="Responsável"
@@ -1376,7 +1424,7 @@ function ItemCard({
             {/* A função da lista padrão ("Back-Office", "Direção de Produção"…):
                 quem é a pessoa pode variar, a função da tarefa não. */}
             {!!item.funcoes?.length && (
-              <div className="text-[11px] font-bold text-ink-3 leading-tight mt-0.5" title="Função responsável, pela lista padrão">
+              <div className="text-2xs font-bold text-ink-3 leading-tight mt-0.5" title="Função responsável, pela lista padrão">
                 {item.funcoes.join(" + ")}
               </div>
             )}
@@ -1393,7 +1441,7 @@ function ItemCard({
             >
               <Input
                 type="date"
-                className="!h-[30px] !px-2 !text-[12.5px] !font-semibold w-full"
+                className="!h-[30px] !px-2 !text-xs !font-semibold w-full"
                 value={item.dataLimite}
                 // Editar a data trava o item contra o recálculo automático: o
                 // ajuste da pessoa vale mais que a régua do modelo.
@@ -1444,7 +1492,7 @@ function ItemCard({
             <button
               type="button"
               onClick={() => onAlterar({ oculto: !item.oculto })}
-              className="rounded-btn p-1.5 text-ink-3 hover:bg-[#F1F2F5] hover:text-ink"
+              className="rounded-btn p-1.5 text-ink-3 hover:bg-muted hover:text-ink"
               title={item.oculto ? "Trazer de volta para a lista" : "Recolher da lista"}
             >
               {item.oculto ? <IcEye width={16} height={16} /> : <IcEyeOff width={16} height={16} />}
@@ -1521,7 +1569,7 @@ function NomeDaEtapa({ nome, onRenomear }: { nome: string; onRenomear: (nome: st
         type="button"
         onClick={() => setEditando(true)}
         title="Renomear a etapa (vale para todas as tarefas dela)"
-        className="text-[12.5px] font-extrabold uppercase tracking-[0.06em] text-ink-2 truncate text-left rounded px-1 -mx-1 hover:bg-[#F1F2F5] input-focus"
+        className="text-xs font-bold text-ink-2 truncate text-left rounded px-1 -mx-1 hover:bg-muted input-focus"
       >
         {nome}
       </button>
@@ -1538,7 +1586,7 @@ function NomeDaEtapa({ nome, onRenomear }: { nome: string; onRenomear: (nome: st
         if (e.key === "Escape") { setTexto(nome); setEditando(false); }
       }}
       aria-label={`Nome da etapa ${nome}`}
-      className="h-7 min-w-0 flex-1 rounded-btn border-[1.5px] border-[#BFC4CE] px-2 text-[12.5px] font-extrabold uppercase tracking-[0.06em] text-ink input-focus"
+      className="h-7 min-w-0 flex-1 rounded-btn border-[1.5px] border-input px-2 text-xs font-bold text-ink input-focus"
     />
   );
 }
@@ -1567,8 +1615,8 @@ function NomeDaEtapa({ nome, onRenomear }: { nome: string; onRenomear: (nome: st
  * os dois é o próprio aviso.
  */
 const CAMPO_LINHA =
-  "relative flex h-[30px] min-w-0 items-center gap-1.5 rounded-btn border px-2 text-[12.5px] font-semibold transition-colors " +
-  "hover:border-primary focus-within:border-primary focus-within:shadow-[0_0_0_3px_rgba(242,130,13,0.12)]";
+  "relative flex h-[30px] min-w-0 items-center gap-1.5 rounded-btn border px-2 text-xs font-semibold transition-colors " +
+  "hover:border-primary focus-within:border-primary focus-within:ring-2 focus-within:ring-brand/15";
 
 /** Moldura e cor do campo: neutra por padrão; colorida quando o valor tem tom (status, atraso). */
 const CAMPO_LINHA_TOM: Record<Tom, string> = {
@@ -1576,8 +1624,8 @@ const CAMPO_LINHA_TOM: Record<Tom, string> = {
   warning: "border-warning/30 bg-warning-soft text-warning",
   success: "border-success/30 bg-success-soft text-success",
   info: "border-info/30 bg-info-soft text-info",
-  neutral: "border-border bg-[#F0F1F4] text-ink-2",
-  arquivado: "border-border bg-[#F0F1F4] text-ink-2",
+  neutral: "border-border bg-muted text-ink-2",
+  arquivado: "border-border bg-muted text-ink-2",
 };
 const corCampoLinha = (tom: Tom | undefined, vazio: boolean | undefined) =>
   tom ? CAMPO_LINHA_TOM[tom] : cx("border-border bg-surface", vazio ? "text-ink-3" : "text-ink");
@@ -1601,7 +1649,7 @@ interface PropsCampoLinha {
 /** O dado quando a pessoa não pode editar: só texto, sem moldura. */
 function TextoDoCampo({ icone, titulo, rotulo, tom, vazio }: Omit<PropsCampoLinha, "podeEditar" | "className">) {
   return (
-    <span title={titulo} className={cx("inline-flex h-[30px] min-w-0 items-center gap-1.5 text-[12.5px] font-semibold", corTextoPuro(tom, vazio))}>
+    <span title={titulo} className={cx("inline-flex h-[30px] min-w-0 items-center gap-1.5 text-xs font-semibold", corTextoPuro(tom, vazio))}>
       {icone}
       <span className="truncate">{rotulo}</span>
     </span>
@@ -1746,14 +1794,14 @@ function ConclusaoDoItem({
       >
         <Input
           type="datetime-local"
-          className="!h-[30px] !px-2 !text-[12.5px] !font-semibold w-full"
+          className="!h-[30px] !px-2 !text-xs !font-semibold w-full"
           value={quando}
           onChange={(e) => onAlterar(definirDataConclusao(item, e.target.value))}
           aria-label="Data e hora em que a tarefa foi concluída"
         />
       </CampoDataLinha>
       {(item.concluidoPor || atraso !== null) && (
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] font-bold leading-tight text-ink-3">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-2xs font-bold leading-tight text-ink-3">
           {item.concluidoPor && <span className="truncate">por {item.concluidoPor}</span>}
           {atraso !== null &&
             (atraso > 0 ? (
@@ -1780,8 +1828,8 @@ const SETA_LISTA =
  */
 function ControleEmLote({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   return (
-    <span className="inline-flex h-9 items-stretch overflow-hidden rounded-btn border-[1.5px] border-[#D6D9E0] bg-surface focus-within:border-primary">
-      <span className="flex items-center border-r-[1.5px] border-[#D6D9E0] bg-[#FAFAFB] px-2.5 text-[11px] font-extrabold uppercase tracking-[0.08em] text-ink-3">
+    <span className="inline-flex h-9 items-stretch overflow-hidden rounded-btn border-[1.5px] border-input bg-surface focus-within:border-primary">
+      <span className="flex items-center border-r-[1.5px] border-input bg-muted/40 px-2.5 text-2xs font-bold text-ink-3">
         {rotulo}
       </span>
       {children}
@@ -1844,8 +1892,8 @@ function BotaoNovo({
     const i = itens.indexOf(document.activeElement as HTMLButtonElement);
     itens[(i + (e.key === "ArrowDown" ? 1 : -1) + itens.length) % itens.length]?.focus();
   };
-  const item = "block w-full truncate px-3 py-2 text-left text-[13px] font-bold text-ink hover:bg-primary-soft focus:bg-primary-soft focus:outline-none";
-  const rotuloGrupo = "px-3 pt-2 pb-1 text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-ink-3";
+  const item = "block w-full truncate px-3 py-2 text-left text-sm font-bold text-ink hover:bg-primary-soft focus:bg-primary-soft focus:outline-none";
+  const rotuloGrupo = "px-3 pt-2 pb-1 text-2xs font-bold text-ink-3";
 
   return (
     <div ref={raiz} className="relative">
@@ -1877,7 +1925,7 @@ function BotaoNovo({
                 className={cx(item, "flex items-center gap-2")}
                 title="Cria a etapa com a primeira tarefa dela"
               >
-                <IcPlus width={15} height={15} className="shrink-0 text-primary-dark" aria-hidden />
+                <IcPlus width={15} height={15} className="shrink-0 text-brand-forte" aria-hidden />
                 Nova etapa
               </button>
               <div className="my-1 border-t border-border-soft" />
@@ -1904,9 +1952,9 @@ function BotaoNovo({
 function GrupoResumo({ titulo, total, className, children }: { titulo: string; total: number; className?: string; children: ReactNode }) {
   return (
     <div className={cx("min-w-0 md:border-l md:border-border-soft md:pl-6", className)}>
-      <div className="flex items-baseline gap-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-ink-3">
+      <div className="flex items-baseline gap-1.5 text-2xs font-bold text-ink-3">
         {titulo}
-        <span className="text-[12.5px] tracking-normal text-ink tabular-nums">{total}</span>
+        <span className="text-xs text-ink tabular-nums">{total}</span>
       </div>
       <div className="mt-1 flex flex-wrap gap-2">{children}</div>
     </div>
@@ -1918,8 +1966,8 @@ const QUADRO_TOM: Record<Tom, { numero: string; ponto: string; ativo: string }> 
   warning: { numero: "text-warning", ponto: "bg-warning", ativo: "border-warning bg-warning-soft" },
   info: { numero: "text-info", ponto: "bg-info", ativo: "border-info bg-info-soft" },
   success: { numero: "text-success", ponto: "bg-success", ativo: "border-success bg-success-soft" },
-  neutral: { numero: "text-ink-2", ponto: "bg-ink-3", ativo: "border-ink-3 bg-[#F0F1F4]" },
-  arquivado: { numero: "text-ink-2", ponto: "bg-ink-3", ativo: "border-ink-3 bg-[#F0F1F4]" },
+  neutral: { numero: "text-ink-2", ponto: "bg-ink-3", ativo: "border-ink-3 bg-muted" },
+  arquivado: { numero: "text-ink-2", ponto: "bg-ink-3", ativo: "border-ink-3 bg-muted" },
 };
 
 /**
@@ -1953,11 +2001,11 @@ function QuadroResumo({
       className={cx(
         "flex min-w-[124px] flex-1 items-center gap-2 rounded-btn border px-3 py-1.5 text-left transition-colors input-focus",
         ativo ? cores.ativo : "border-border-soft bg-surface",
-        zerado ? "cursor-default opacity-50" : !ativo && "hover:border-border hover:bg-[#FAFAFB]"
+        zerado ? "cursor-default opacity-50" : !ativo && "hover:border-border hover:bg-muted/40"
       )}
     >
-      <span className={cx("text-[19px] font-extrabold leading-none tabular-nums", zerado ? "text-ink-3" : cores.numero)}>{n}</span>
-      <span className="flex items-center gap-1.5 whitespace-nowrap text-[11.5px] font-bold leading-tight text-ink-2">
+      <span className={cx("text-lg font-bold leading-none tabular-nums", zerado ? "text-ink-3" : cores.numero)}>{n}</span>
+      <span className="flex items-center gap-1.5 whitespace-nowrap text-2xs font-bold leading-tight text-ink-2">
         <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", cores.ponto)} aria-hidden />
         {rotulo}
       </span>
