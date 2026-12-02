@@ -6,17 +6,24 @@
  * Tudo o que vem do log é TEXTO: nada de HTML, Markdown ou link.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Download, ScrollText, Search } from "lucide-react";
 import { PageShell } from "@/components/layout/AppLayout";
 import { SubGuias } from "@/components/layout/SubGuias";
-import { Badge, Button, Card, EmptyState, Input, Select, Table, THead, Th, Tr, Td, type Tom } from "@/components/ui";
-import { IcDownload, IcFechar, IcSearch } from "@/components/icons";
+import { Badge, Button, Table, Tr, Td, type Tom } from "@/components/ui";
+import { BarraFiltros } from "@/components/padrao/BarraFiltros";
+import { filterControlClass } from "@/components/padrao/FilterPills";
+import { EsqueletoTabela } from "@/components/padrao/EsqueletoTabela";
+import { EstadoVazio } from "@/components/padrao/EstadoVazio";
+import { CabecalhoDeColunaNoBanco, type ColunaDeLista, type OpcaoDoBanco } from "@/components/padrao/CabecalhoDeColuna";
+import { JanelaModal, Presenca } from "@/components/padrao/JanelaModal";
+import { CabecalhoJanela } from "@/components/padrao/CabecalhoJanela";
+import { GRUDE_LISTA } from "@/components/listas/celulas";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
 import { baixarArquivo } from "@/lib/logs/baixarArquivo";
 import { csvDosLogs, dataHoraBr, detalheComoTexto, nomeDoCsv } from "@/lib/logs/csv";
 import {
-  ABAS_LOGS, antesEDepois, coletarParaExportar, consultarLogs, filtrosAtivos, filtrosIniciais, hojeISO, addDias,
+  ABAS_LOGS, antesEDepois, coletarParaExportar, consultarLogs, filtrosIniciais, hojeISO, addDias,
   limitarPeriodo, LogsIndisponiveis, opcoesDeTela, rotuloDaAcao, rotuloDaTela, ROTULO_NIVEL, ROTULO_ORIGEM_LOG,
   ROTULO_RESULTADO, POR_PAGINA, TETO_EXPORTACAO, type AbaLogs, type FiltrosLogs, type ItemLog, type RespostaDeLogs,
 } from "@/lib/logs/logsStore";
@@ -24,6 +31,23 @@ import { supabase } from "@/lib/supabaseClient";
 
 const TOM_RESULTADO: Record<string, Tom> = { ok: "success", negado: "warning", falha: "danger" };
 const TOM_NIVEL: Record<string, Tom> = { info: "neutral", aviso: "warning", erro: "danger", critico: "danger" };
+
+/** Os filtros da consulta que moram no funil de uma coluna (a chave da coluna é o nome do filtro). */
+type FiltroDeColunaLogs = "usuarioId" | "tela" | "nivel" | "resultado" | "origem";
+
+/**
+ * Nível e Resultado são dois filtros da consulta, mas cada aba mostra UM em coluna (Erros: Nível;
+ * as outras: Resultado). O outro continua filtrável: fica como select à vista na barra, nunca escondido.
+ */
+const situacaoDaColuna = (aba: AbaLogs): "nivel" | "resultado" => (aba === "erros" ? "nivel" : "resultado");
+
+/** O que o funil de cada coluna liga: usado na contagem do "Limpar filtros (N)" e para desligar todos. */
+const chavesDosFunis = (aba: AbaLogs): FiltroDeColunaLogs[] => ["usuarioId", "tela", situacaoDaColuna(aba), "origem"];
+
+const opcoesDe = (rotulos: Record<string, string>): OpcaoDoBanco[] =>
+  Object.entries(rotulos).map(([valor, rotulo]) => ({ valor, rotulo }));
+
+const COLUNAS_ESQUELETO = ["Data/hora", "Usuário", "Ação", "Alvo / tela", "Resultado", "Origem", "IP"];
 
 export function Logs() {
   const podeExportar = useAuth((s) => s.podeAcao)("admin.logs", "exportar");
@@ -81,7 +105,7 @@ export function Logs() {
   };
   const paginas = Math.max(1, Math.ceil(resposta.total / POR_PAGINA));
   const telas = useMemo(() => opcoesDeTela(), []);
-  const ativos = filtrosAtivos(filtros);
+  const ativos = [filtros.usuarioId, filtros.nivel, filtros.resultado, filtros.tela, filtros.origem, filtros.correlacao].filter(Boolean).length;
 
   async function exportar() {
     if (exportando) return;
@@ -104,15 +128,50 @@ export function Logs() {
   if (indisponivel) {
     return (
       <PageShell title="Logs">
-        <Card><EmptyState title="Os logs ainda não estão disponíveis neste ambiente (a atualização do banco está pendente)." /></Card>
+        <EstadoVazio icone={ScrollText} titulo="Os logs ainda não estão disponíveis neste ambiente (a atualização do banco está pendente)." />
       </PageShell>
     );
   }
+
+  // A coluna de situação desta aba e o filtro que sobra (select à vista na barra).
+  const situacao = situacaoDaColuna(filtros.aba);
+  const erros = filtros.aba === "erros";
+  const funisLigados = chavesDosFunis(filtros.aba).filter((c) => filtros[c]).length;
+  /** Desliga só os funis das colunas: período, busca, correlação e o select à vista continuam. */
+  const limparFunis = () => mudar({ usuarioId: "", tela: "", nivel: situacao === "nivel" ? "" : filtros.nivel, resultado: situacao === "resultado" ? "" : filtros.resultado, origem: "" });
+  /** O "Limpar filtros" do estado vazio limpa TUDO que filtra: funis, o select à vista, a correlação e a busca. */
+  const limparTudo = () => {
+    setBuscaDigitada("");
+    mudar({ usuarioId: "", nivel: "", resultado: "", tela: "", origem: "", correlacao: "", busca: "" });
+  };
+  const comFiltro = ativos > 0 || filtros.busca.trim() !== "";
+  const primeiraCarga = primeira && carregando;
+
+  const colunas: ColunaDeLista[] = [
+    { rotulo: "Data/hora", chave: "em", tipo: "data", classe: "whitespace-nowrap" },
+    { rotulo: "Usuário", chave: "usuarioId", semOrdenar: true },
+    { rotulo: "Ação" },
+    { rotulo: "Alvo / tela", chave: "tela", semOrdenar: true },
+    { rotulo: erros ? "Nível" : "Resultado", chave: situacao, semOrdenar: true },
+    { rotulo: "Origem", chave: "origem", semOrdenar: true },
+    { rotulo: "IP" },
+  ];
+  const opcoesDosFunis: Record<string, readonly OpcaoDoBanco[]> = {
+    usuarioId: usuarios.map((u) => ({ valor: u.id, rotulo: u.nome })),
+    tela: telas,
+    [situacao]: opcoesDe(erros ? ROTULO_NIVEL : ROTULO_RESULTADO),
+    origem: opcoesDe(ROTULO_ORIGEM_LOG),
+  };
+  const escolhidos: Record<string, string> = {
+    usuarioId: filtros.usuarioId, tela: filtros.tela, [situacao]: filtros[situacao], origem: filtros.origem,
+  };
 
   return (
     <PageShell
       title="Logs"
       subtitle="Atividades, acessos e erros do aplicativo."
+      // Barra de filtros e tabela de ponta a ponta no painel da pasta, sem outro cartão em volta.
+      painelSemRecuo
       subabas={
         <SubGuias<AbaLogs>
           rotulo="Logs"
@@ -122,141 +181,127 @@ export function Logs() {
         />
       }
     >
-      <div className="space-y-4">
-        <Card>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex items-end gap-2" aria-label="Período dos logs">
-              <label className="text-[12px] font-semibold text-ink-2">
-                De
-                <Input type="date" className="w-[150px]" value={filtros.inicio} max={filtros.fim}
+      {/* Sem botão "Filtros": Usuário, Tela, Nível/Resultado e Origem moram no funil da coluna
+          (escolha única — a consulta aceita um valor por filtro — e a escolha volta à página 1). */}
+      <div className="border-b border-border-soft">
+        <BarraFiltros
+          busca={buscaDigitada}
+          onBusca={setBuscaDigitada}
+          placeholderBusca="Buscar no texto"
+          rotuloBusca="Buscar nos logs"
+          contagem={primeiraCarga || erro ? undefined : `${resposta.total.toLocaleString("pt-BR")} evento(s)`}
+          filtrosDeColuna={funisLigados}
+          onLimpar={limparFunis}
+          acoes={
+            <>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Período dos logs">
+                <label className="text-xs font-semibold text-muted-foreground" htmlFor="logs-de">De</label>
+                <input id="logs-de" type="date" className={`${filterControlClass} tabular-nums`} value={filtros.inicio} max={filtros.fim}
                   onChange={(e) => mudar(limitarPeriodo(e.target.value || filtros.inicio, filtros.fim))} />
-              </label>
-              <label className="text-[12px] font-semibold text-ink-2">
-                Até
-                <Input type="date" className="w-[150px]" value={filtros.fim} max={hojeISO()}
+                <label className="text-xs font-semibold text-muted-foreground" htmlFor="logs-ate">Até</label>
+                <input id="logs-ate" type="date" className={`${filterControlClass} tabular-nums`} value={filtros.fim} max={hojeISO()}
                   onChange={(e) => mudar(limitarPeriodo(filtros.inicio, e.target.value || filtros.fim))} />
-              </label>
-              <div className="flex gap-1 pb-1">
                 {[1, 7, 30].map((d) => (
                   <Button key={d} size="sm" variant="secondary" onClick={() => periodo(d)}>{d === 1 ? "Hoje" : `${d} dias`}</Button>
                 ))}
               </div>
-            </div>
-            <div className="relative flex-1 min-w-[200px]">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none"><IcSearch width={16} height={16} /></span>
-              <Input className="pl-9" aria-label="Buscar nos logs" placeholder="Buscar no texto" value={buscaDigitada} onChange={(e) => setBuscaDigitada(e.target.value)} />
-            </div>
-            {podeExportar && (
-              <Button variant="text" size="sm" icon={<IcDownload width={16} height={16} />} onClick={() => void exportar()} disabled={exportando || !resposta.total}>
-                {exportando ? "Exportando…" : "Exportar CSV"}
-              </Button>
-            )}
-          </div>
-          <div className="mt-3 grid grid-cols-2 md:grid-cols-5 gap-2">
-            <Select value={filtros.usuarioId} onChange={(e) => mudar({ usuarioId: e.target.value })}>
-              <option value="">Todos os usuários</option>
-              {usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
-            </Select>
-            <Select value={filtros.nivel} onChange={(e) => mudar({ nivel: e.target.value })}>
-              <option value="">Todos os níveis</option>
-              {Object.entries(ROTULO_NIVEL).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
-            </Select>
-            <Select value={filtros.resultado} onChange={(e) => mudar({ resultado: e.target.value })}>
-              <option value="">Todos os resultados</option>
-              {Object.entries(ROTULO_RESULTADO).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
-            </Select>
-            <Select value={filtros.origem} onChange={(e) => mudar({ origem: e.target.value })}>
-              <option value="">Todas as origens</option>
-              {Object.entries(ROTULO_ORIGEM_LOG).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
-            </Select>
-            <Select value={filtros.tela} onChange={(e) => mudar({ tela: e.target.value })}>
-              <option value="">Todas as telas</option>
-              {telas.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
-            </Select>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {filtros.correlacao && (
-              <button type="button" onClick={() => mudar({ correlacao: "" })}><Badge tom="info">Mesma correlação · limpar</Badge></button>
-            )}
-            {ativos > 0 && (
-              <Button size="sm" variant="text" onClick={() => mudar({ usuarioId: "", nivel: "", resultado: "", tela: "", origem: "", correlacao: "" })}>
-                Limpar filtros
-              </Button>
-            )}
-            <span className="ml-auto text-[12px] text-ink-3">{resposta.total.toLocaleString("pt-BR")} evento(s)</span>
-          </div>
-        </Card>
-
-        <Card padded={false}>
-          {primeira && carregando ? (
-            <div className="p-8 text-center text-ink-3">Carregando logs…</div>
-          ) : erro ? (
-            <div className="p-8 text-center text-danger font-semibold" role="alert">{erro}</div>
-          ) : resposta.itens.length === 0 ? (
-            <div className="p-8"><EmptyState title="Nenhum evento neste período e com estes filtros." /></div>
-          ) : (
-            <div aria-busy={carregando} className={carregando ? "opacity-60" : undefined}>
-              <Table>
-                <THead>
-                  <th
-                    className="px-3 py-2 text-left text-[11.5px] font-bold uppercase tracking-wide text-ink-3 whitespace-nowrap cursor-pointer"
-                    aria-sort={filtros.ordem === "em_desc" ? "descending" : "ascending"}
-                    onClick={() => setFiltros((f) => ({ ...f, pagina: 1, ordem: f.ordem === "em_desc" ? "em_asc" : "em_desc" }))}
-                  >
-                    Data/hora {filtros.ordem === "em_desc" ? "↓" : "↑"}
-                  </th>
-                  <Th>Usuário</Th>
-                  <Th>Ação</Th>
-                  <Th>Alvo / tela</Th>
-                  <Th>{filtros.aba === "erros" ? "Nível" : "Resultado"}</Th>
-                  <Th>Origem</Th>
-                  <Th>IP</Th>
-                </THead>
-                <tbody>
-                  {resposta.itens.map((l) => {
-                    const alvo = l.alvoRotulo || rotuloDaTela(l.tela) || l.mensagem || "—";
-                    return (
-                      <Tr key={l.id} onClick={() => setAberto(l)} className="cursor-pointer">
-                        <Td className="whitespace-nowrap text-[12.5px] text-ink-2">
-                          <button type="button" className="hover:underline" aria-label={`Abrir o evento de ${dataHoraBr(l.em)}`}
-                            onClick={(e) => { e.stopPropagation(); setAberto(l); }}>
-                            {dataHoraBr(l.em)}
-                          </button>
-                        </Td>
-                        <Td className="text-[12.5px]">{l.atorNome || "—"}</Td>
-                        <Td className="text-[12.5px] font-semibold text-ink">{rotuloDaAcao(l.acao)}</Td>
-                        <Td className="text-[12.5px] text-ink-2 max-w-[360px]"><span className="block truncate" title={l.mensagem ?? undefined}>{alvo}</span></Td>
-                        <Td>
-                          {filtros.aba === "erros"
-                            ? <Badge tom={TOM_NIVEL[l.nivel] ?? "neutral"}>{ROTULO_NIVEL[l.nivel] ?? l.nivel}</Badge>
-                            : <Badge tom={TOM_RESULTADO[l.resultado] ?? "neutral"}>{ROTULO_RESULTADO[l.resultado] ?? l.resultado}</Badge>}
-                        </Td>
-                        <Td className="text-[12.5px] text-ink-2">{ROTULO_ORIGEM_LOG[l.origem ?? ""] ?? l.origem ?? "—"}</Td>
-                        <Td className="text-[12.5px] text-ink-3">{l.ip || "—"}</Td>
-                      </Tr>
-                    );
-                  })}
-                </tbody>
-              </Table>
-              <nav aria-label="Páginas" className="flex items-center justify-between px-4 py-3 text-[12.5px] text-ink-2">
-                <span>{resposta.total.toLocaleString("pt-BR")} evento(s)</span>
-                <span className="flex items-center gap-2">
-                  <Button size="sm" variant="secondary" disabled={filtros.pagina <= 1} onClick={() => setFiltros((f) => ({ ...f, pagina: f.pagina - 1 }))}>Página anterior</Button>
-                  Página {filtros.pagina} de {paginas}
-                  <Button size="sm" variant="secondary" disabled={filtros.pagina >= paginas} onClick={() => setFiltros((f) => ({ ...f, pagina: f.pagina + 1 }))}>Próxima página</Button>
-                </span>
-              </nav>
-            </div>
-          )}
-        </Card>
-      </div>
-      {aberto && (
-        <DetalheLog
-          item={aberto}
-          onClose={() => setAberto(null)}
-          onCorrelacao={aberto.correlacao ? () => { mudar({ correlacao: aberto.correlacao ?? "" }); setAberto(null); } : undefined}
+              {/* O filtro de situação que a aba não mostra em coluna: à vista, nunca escondido. */}
+              {erros ? (
+                <select aria-label="Filtrar por resultado" value={filtros.resultado} onChange={(e) => mudar({ resultado: e.target.value })} className={filterControlClass}>
+                  <option value="">Todos os resultados</option>
+                  {Object.entries(ROTULO_RESULTADO).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+                </select>
+              ) : (
+                <select aria-label="Filtrar por nível" value={filtros.nivel} onChange={(e) => mudar({ nivel: e.target.value })} className={filterControlClass}>
+                  <option value="">Todos os níveis</option>
+                  {Object.entries(ROTULO_NIVEL).map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+                </select>
+              )}
+              {filtros.correlacao && (
+                <button type="button" onClick={() => mudar({ correlacao: "" })} className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40">
+                  <Badge tom="info">Mesma correlação · limpar</Badge>
+                </button>
+              )}
+              {podeExportar && (
+                <Button variant="secondary" size="sm" icon={<Download aria-hidden className="h-4 w-4" />} onClick={() => void exportar()} disabled={exportando || !resposta.total}>
+                  {exportando ? "Exportando…" : "Exportar CSV"}
+                </Button>
+              )}
+            </>
+          }
         />
+      </div>
+
+      {primeiraCarga ? (
+        <EsqueletoTabela colunas={COLUNAS_ESQUELETO} rotulo="Carregando logs…" />
+      ) : erro ? (
+        <div className="p-8 text-center text-danger font-semibold" role="alert">{erro}</div>
+      ) : resposta.itens.length === 0 ? (
+        <EstadoVazio
+          semCartao
+          icone={comFiltro ? Search : ScrollText}
+          titulo="Nenhum evento neste período e com estes filtros."
+          acao={comFiltro ? <Button variant="secondary" onClick={limparTudo}>Limpar filtros</Button> : undefined}
+        />
+      ) : (
+        <div aria-busy={carregando} className={carregando ? "opacity-60" : undefined}>
+          <Table>
+            <CabecalhoDeColunaNoBanco
+              colunas={colunas}
+              // O banco só ordena por data: o clique em "Data/hora" troca a ordem da consulta.
+              ordem={{ chave: "em", sentido: filtros.ordem === "em_asc" ? "asc" : "desc" }}
+              onOrdenar={() => setFiltros((f) => ({ ...f, pagina: 1, ordem: f.ordem === "em_desc" ? "em_asc" : "em_desc" }))}
+              opcoes={opcoesDosFunis}
+              filtros={escolhidos}
+              // Escolha no funil é filtro como outro qualquer: volta para a página 1.
+              onFiltro={(chave, valor) => mudar({ [chave]: valor } as Partial<FiltrosLogs>)}
+              className={GRUDE_LISTA}
+            />
+            <tbody>
+              {resposta.itens.map((l) => {
+                const alvo = l.alvoRotulo || rotuloDaTela(l.tela) || l.mensagem || "—";
+                return (
+                  <Tr key={l.id} onClick={() => setAberto(l)} className="cursor-pointer">
+                    <Td className="whitespace-nowrap text-xs text-ink-2">
+                      <button type="button" className="hover:underline" aria-label={`Abrir o evento de ${dataHoraBr(l.em)}`}
+                        onClick={(e) => { e.stopPropagation(); setAberto(l); }}>
+                        {dataHoraBr(l.em)}
+                      </button>
+                    </Td>
+                    <Td className="text-xs">{l.atorNome || "—"}</Td>
+                    <Td className="text-xs font-semibold text-ink">{rotuloDaAcao(l.acao)}</Td>
+                    <Td className="text-xs text-ink-2 max-w-[360px]"><span className="block truncate" title={l.mensagem ?? undefined}>{alvo}</span></Td>
+                    <Td>
+                      {erros
+                        ? <Badge tom={TOM_NIVEL[l.nivel] ?? "neutral"}>{ROTULO_NIVEL[l.nivel] ?? l.nivel}</Badge>
+                        : <Badge tom={TOM_RESULTADO[l.resultado] ?? "neutral"}>{ROTULO_RESULTADO[l.resultado] ?? l.resultado}</Badge>}
+                    </Td>
+                    <Td className="text-xs text-ink-2">{ROTULO_ORIGEM_LOG[l.origem ?? ""] ?? l.origem ?? "—"}</Td>
+                    <Td className="text-xs text-ink-3">{l.ip || "—"}</Td>
+                  </Tr>
+                );
+              })}
+            </tbody>
+          </Table>
+          <nav aria-label="Páginas" className="flex items-center justify-between border-t border-border-soft px-4 py-3 text-xs text-ink-2">
+            <span>{resposta.total.toLocaleString("pt-BR")} evento(s)</span>
+            <span className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" disabled={filtros.pagina <= 1} onClick={() => setFiltros((f) => ({ ...f, pagina: f.pagina - 1 }))}>Página anterior</Button>
+              Página {filtros.pagina} de {paginas}
+              <Button size="sm" variant="secondary" disabled={filtros.pagina >= paginas} onClick={() => setFiltros((f) => ({ ...f, pagina: f.pagina + 1 }))}>Próxima página</Button>
+            </span>
+          </nav>
+        </div>
       )}
+      <Presenca valor={aberto}>
+        {(item) => (
+          <DetalheLog
+            item={item}
+            onClose={() => setAberto(null)}
+            onCorrelacao={item.correlacao ? () => { mudar({ correlacao: item.correlacao ?? "" }); setAberto(null); } : undefined}
+          />
+        )}
+      </Presenca>
     </PageShell>
   );
 }
@@ -264,8 +309,8 @@ export function Logs() {
 function Campo({ rotulo, valor }: { rotulo: string; valor: string | null | undefined }) {
   return (
     <div>
-      <div className="text-[11px] font-bold uppercase tracking-wide text-ink-3">{rotulo}</div>
-      <div className="text-[13px] text-ink break-words">{valor || "—"}</div>
+      <div className="text-xs font-semibold text-muted-foreground">{rotulo}</div>
+      <div className="text-sm text-ink break-words">{valor || "—"}</div>
     </div>
   );
 }
@@ -273,15 +318,16 @@ function Campo({ rotulo, valor }: { rotulo: string; valor: string | null | undef
 /** Popup "Detalhe do evento". Tudo como texto: o log também é escrito por quem nem entrou. */
 function DetalheLog({ item, onClose, onCorrelacao }: { item: ItemLog; onClose: () => void; onCorrelacao?: () => void }) {
   const ad = antesEDepois(item);
-  return createPortal(
-    <div className="no-print fixed inset-0 z-[80] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <div role="dialog" aria-label="Detalhe do evento" className="relative w-full max-w-[640px] bg-surface rounded-card-lg shadow-modal border border-border p-6 max-h-[90vh] overflow-y-auto">
-        <button type="button" onClick={onClose} title="Fechar" className="absolute right-3 top-3 rounded-btn p-1.5 text-ink-3 hover:bg-[#F1F2F5]">
-          <IcFechar width={18} height={18} />
-        </button>
-        <h2 className="font-display text-lg font-bold">Detalhe do evento</h2>
-        <p className="text-[13px] text-ink-2 mb-4">{rotuloDaAcao(item.acao)}</p>
+  const bloco = (rotulo: string, valor: unknown) => (
+    <div>
+      <div className="text-xs font-semibold text-muted-foreground">{rotulo}</div>
+      <pre className="mt-1 whitespace-pre-wrap break-words rounded-btn bg-muted/40 p-2 text-2xs">{detalheComoTexto(valor)}</pre>
+    </div>
+  );
+  return (
+    <JanelaModal onFechar={onClose} rotulo="Detalhe do evento" className="flex max-h-[90vh] w-full max-w-[640px] flex-col overflow-hidden bg-card">
+      <CabecalhoJanela titulo="Detalhe do evento" subtitulo={rotuloDaAcao(item.acao)} onFechar={onClose} />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="grid grid-cols-2 gap-3">
           <Campo rotulo="Data e hora" valor={dataHoraBr(item.em)} />
           <Campo rotulo="Usuário" valor={item.atorNome} />
@@ -296,19 +342,18 @@ function DetalheLog({ item, onClose, onCorrelacao }: { item: ItemLog; onClose: (
         {item.mensagem && <div className="mt-4"><Campo rotulo="Mensagem" valor={item.mensagem} /></div>}
         {ad ? (
           <div className="mt-4 grid grid-cols-2 gap-3">
-            <div><div className="text-[11px] font-bold uppercase text-ink-3">Antes</div><pre className="mt-1 whitespace-pre-wrap break-words rounded-btn bg-[#F5F6F8] p-2 text-[11.5px]">{detalheComoTexto(ad.antes)}</pre></div>
-            <div><div className="text-[11px] font-bold uppercase text-ink-3">Depois</div><pre className="mt-1 whitespace-pre-wrap break-words rounded-btn bg-[#F5F6F8] p-2 text-[11.5px]">{detalheComoTexto(ad.depois)}</pre></div>
+            {bloco("Antes", ad.antes)}
+            {bloco("Depois", ad.depois)}
           </div>
         ) : item.detalhe ? (
-          <div className="mt-4"><div className="text-[11px] font-bold uppercase text-ink-3">Detalhe</div><pre className="mt-1 whitespace-pre-wrap break-words rounded-btn bg-[#F5F6F8] p-2 text-[11.5px]">{detalheComoTexto(item.detalhe)}</pre></div>
+          <div className="mt-4">{bloco("Detalhe", item.detalhe)}</div>
         ) : null}
         {item.userAgent && <div className="mt-4"><Campo rotulo="Navegador (user-agent)" valor={item.userAgent} /></div>}
-        <div className="mt-5 flex justify-end gap-2">
-          {onCorrelacao && <Button variant="secondary" onClick={onCorrelacao}>Ver eventos da mesma correlação</Button>}
-          <Button onClick={onClose}>Fechar</Button>
-        </div>
       </div>
-    </div>,
-    document.body,
+      <div className="flex justify-end gap-2 border-t border-border-soft px-6 py-4">
+        {onCorrelacao && <Button variant="secondary" onClick={onCorrelacao}>Ver eventos da mesma correlação</Button>}
+        <Button onClick={onClose}>Fechar</Button>
+      </div>
+    </JanelaModal>
   );
 }
