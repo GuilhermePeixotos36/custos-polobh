@@ -12,6 +12,7 @@
  * do conjunto e a publica em `--altura-cabecalho`.
  */
 import { NotifDot } from "@/components/NotifDot";
+import { FolderTabsBar } from "@/components/padrao/FolderTabs";
 import { cx } from "@/lib/format";
 
 export interface SubGuia<K extends string = string> {
@@ -58,6 +59,30 @@ export function SubGuias<K extends string>({
   tituloPendencias?: string;
 }) {
   const secundaria = variante === "secundaria";
+  // A barra PRINCIPAL é a pasta do design system 2.0 (01/12/2026): aba ativa branca emendada no
+  // painel (`FolderTabsBar` + o `FolderPanel` que o `PageShell` põe embaixo), como já eram as
+  // barras do projeto e de Configurações. Acessos, Cadastros e Logs passam a ler igual. O
+  // `data-subguia` (alvo do tour) e a bolinha de pendências seguem no botão de cada aba.
+  if (!secundaria) {
+    return (
+      <FolderTabsBar
+        ariaLabel={rotulo}
+        value={atual}
+        onChange={onChange}
+        options={abas.map((a) => {
+          const n = a.desabilitada ? 0 : a.pendencias ?? 0;
+          return {
+            value: a.key,
+            label: a.label,
+            disabled: a.desabilitada,
+            title: a.titulo,
+            adorno: n > 0 ? <NotifDot inline n={n} title={tituloPendencias} /> : undefined,
+            atributos: { "data-subguia": a.key },
+          };
+        })}
+      />
+    );
+  }
   return (
     <div
       className={cx("flex items-center gap-1", secundaria && "py-1.5")}
