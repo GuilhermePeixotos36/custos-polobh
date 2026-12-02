@@ -3,25 +3,15 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { comDadosAtuaisDoProjeto } from "@/lib/projetoAoVivo";
 import { gerarFechamentoEc, gerarNovaVersaoEc } from "@/lib/novaVersaoEc";
-import { ThId, TdId } from "@/components/ColunaPendencias";
 import { LegendaProjeto } from "@/components/layout/LegendaProjeto";
 import { PageShell } from "@/components/layout/AppLayout";
 import { BarraProjeto } from "@/components/layout/BarraSecao";
 import {
-  Card,
-  CardTitle,
   Badge,
   Button,
   CarregandoTela,
-  Table,
-  THead,
-  Tr,
-  Td,
   EmptyState,
   Eyebrow,
-  ThOrd,
-  useOrdenacao,
-  tomStatusOs,
   GRUDE_CABECALHO,
 } from "@/components/ui";
 import { IcBack, IcCheck, IcChevron, IcCopy, IcPencil, IcEye } from "@/components/icons";
@@ -30,6 +20,9 @@ import { useAsync } from "@/hooks/useAsync";
 import type { ItemEmissaoOs } from "@/domain/calc";
 import { analisarEmissaoOs, calcularTotais, agruparPorFornecedor, descritivoConsolidado, gastoPorLinhaViaOSs, numeroOs, versaoOs, rotuloTaxa, tituloEc, ROTULO_HONORARIOS_PADRAO, ROTULO_ENCARGOS_PADRAO } from "@/domain/calc";
 import { RentabilidadeItens } from "@/components/RentabilidadeItens";
+import { ListaOssDaEc } from "@/components/listas/ListaOssDaEc";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
 import { EcSubGuias, type SubGuiaEc } from "@/components/EcSubGuias";
 import { NavegadorPendencias } from "@/components/NavegadorPendencias";
 import { ObservacoesGeraisEc } from "@/components/ObservacoesGeraisEc";
@@ -139,19 +132,7 @@ export function EcDetail() {
     () => (ec ? gastoPorLinhaViaOSs(ec.linhas, oss ?? []) : {}),
     [ec, oss]
   );
-  const ossOrdenadas = useOrdenacao(
-    useMemo(() => oss ?? [], [oss]),
-    {
-      id: (o) => o.codigo ?? 0,
-      numero: (o) => o.numero,
-      fornecedor: (o) => o.fornecedor.razaoSocial,
-      itens: (o) => o.ecLinhaIds.length,
-      valor: (o) => valorDaContratacao(o.itens ?? []),
-      status: (o) => o.status,
-    },
-    { col: "numero", dir: "asc" },
-    "ec.oss"
-  );
+  // As OSs vinculadas ordenam e filtram dentro de `components/listas/ListaOssDaEc` (guardado por usuário).
 
   if (loading) return <PageShell title="Carregando…">{null}</PageShell>;
   if (!ec) return <PageShell title="EC não encontrada">{null}</PageShell>;
@@ -359,20 +340,21 @@ export function EcDetail() {
     }
   }
 
+  // As vistas da EC são SEÇÕES do painel da aba (design system 2.0), não cartões dentro dele.
   const estimativaCard = (
-    <Card padded={false}>
-      <div className="p-5 flex items-center justify-between gap-3 border-b border-border-soft flex-wrap">
-        <CardTitle hint="Mesma organização por grupos da criação.">
-          Estimativa de custos
-        </CardTitle>
-        <div className="flex items-center gap-2 text-[12px] font-bold text-ink-2">
-          <button onClick={() => setExpandidos(new Set(gruposLinha.map((g) => g.nome)))} className="hover:text-ink">Expandir</button>
-          <span className="text-border">|</span>
-          <button onClick={() => setExpandidos(new Set())} className="hover:text-ink">Retrair</button>
+    <SecaoPainel
+      sangrado
+      titulo="Estimativa de custos"
+      descricao="Mesma organização por grupos da criação."
+      acoes={
+        <div className="flex items-center gap-1">
+          <Button variant="text" size="sm" onClick={() => setExpandidos(new Set(gruposLinha.map((g) => g.nome)))}>Expandir todos</Button>
+          <Button variant="text" size="sm" onClick={() => setExpandidos(new Set())}>Retrair todos</Button>
         </div>
-      </div>
+      }
+    >
       {bloqueados.length > 0 && (
-        <div className="mx-5 mt-3 text-[13px] text-danger bg-danger-soft rounded-btn px-3 py-2">
+        <AvisoEmLinha tom="erro" className="mx-5 mb-3 text-sm">
           <p className="font-bold">{bloqueados.length} item(ns) fora da emissão — falta preencher:</p>
           <ul className="mt-1 space-y-0.5">
             {bloqueados.map((b) => (
@@ -390,13 +372,13 @@ export function EcDetail() {
               </li>
             ))}
           </ul>
-        </div>
+        </AvisoEmLinha>
       )}
 
       {selecionados.size > 0 && (
         <div className="sticky top-[calc(var(--altura-topnav)+var(--altura-cabecalho)+8px)] z-10 mx-3 mt-3 space-y-1.5 rounded-btn border border-primary bg-primary-soft px-3 py-2 shadow-card">
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-[13px] font-extrabold text-primary-dark">
+            <span className="text-sm font-bold text-brand-forte">
               {selecionados.size} {selecionados.size === 1 ? "item selecionado" : "itens selecionados"}
             </span>
             {podeMudarStatus && (
@@ -421,34 +403,34 @@ export function EcDetail() {
                 )}
               </>
             )}
-            <button type="button" onClick={() => setSelecionados(new Set())} className="ml-auto text-[12.5px] font-bold text-ink-2 hover:text-ink">
+            <button type="button" onClick={() => setSelecionados(new Set())} className="ml-auto text-xs font-bold text-ink-2 hover:text-ink">
               Limpar seleção
             </button>
           </div>
           {podeMudarStatus && (
             <div className="flex items-center gap-2 flex-wrap border-t border-primary/20 pt-1.5">
-              <span className="text-[11px] font-extrabold uppercase tracking-[0.05em] text-primary-dark/80">Alterar em massa</span>
+              <span className="text-xs font-semibold text-brand-forte">Alterar em massa</span>
               <SeletorEmMassa rotulo="Aprovação" opcoes={["Pendente", "OK"]} onEscolher={(v) => mudarStatus([...selecionados], { aprovacao: v as "Pendente" | "OK" }, true)} />
               <SeletorEmMassa rotulo="OS" opcoes={OPCOES_STATUS_OS} onEscolher={(v) => mudarStatus([...selecionados], { os: v as StatusOs }, true)} />
               <SeletorEmMassa rotulo="Contrato" opcoes={OPCOES_STATUS_OS} onEscolher={(v) => mudarStatus([...selecionados], { contrato: v as StatusOs }, true)} />
             </div>
           )}
-          <div className="text-[12px] font-bold text-ink-2">A emissão de OS vale só para os itens selecionados.</div>
+          <div className="text-xs font-bold text-ink-2">A emissão de OS vale só para os itens selecionados.</div>
         </div>
       )}
 
-      <div className="p-3 space-y-2">
+      <div className="px-5 pb-5 space-y-2">
         {gruposLinha.map((g) => {
           const aberto = expandidos.has(g.nome);
           const subtotal = g.itens.reduce((s, l) => s + l.valorPolobh + l.valorCliente, 0);
           return (
-            <div key={g.nome} className="rounded-card border border-border bg-white">
+            <div key={g.nome} className="rounded-lg border border-border bg-card">
               {/* Cabeçalho do grupo — o mesmo da edição: seleção, setas (apagadas
                   aqui), seta de recolher, nome, contagem e subtotal. */}
               <div className={cx("flex items-center gap-2 px-3 py-3 flex-wrap", aberto && "border-b border-border-soft")}>
                 <input
                   type="checkbox"
-                  className="h-4 w-4 shrink-0 accent-[#F2820D] cursor-pointer"
+                  className="h-4 w-4 shrink-0 accent-primary cursor-pointer"
                   checked={g.itens.every((l) => selecionados.has(l.id))}
                   ref={(el) => {
                     const marcados = g.itens.filter((l) => selecionados.has(l.id)).length;
@@ -470,14 +452,14 @@ export function EcDetail() {
                 <button onClick={() => toggleGrupo(g.nome)} className="shrink-0 text-ink-2 hover:text-ink" aria-expanded={aberto} aria-label={`${aberto ? "Retrair" : "Expandir"} ${g.nome}`}>
                   <IcChevron width={20} height={20} className={cx("transition-transform duration-200", aberto && "rotate-90")} />
                 </button>
-                <button onClick={() => toggleGrupo(g.nome)} className="text-[15px] font-bold uppercase text-ink text-left min-w-0 flex-1 break-words sm:flex-none sm:truncate">
+                <button onClick={() => toggleGrupo(g.nome)} className="text-base font-bold uppercase text-ink text-left min-w-0 flex-1 wrap-break-word sm:flex-none sm:truncate">
                   {g.nome}
                 </button>
-                <span className="shrink-0 text-[12px] font-bold text-ink-3 bg-[#F0F1F4] rounded-pill px-2.5 py-1">
+                <span className="shrink-0 text-xs font-bold text-ink-3 bg-muted rounded-pill px-2.5 py-1">
                   {g.itens.length} {g.itens.length === 1 ? "item" : "itens"}
                 </span>
                 {verFinanceiro && subtotal > 0 && (
-                  <span className="shrink-0 text-[14px] font-display font-bold text-ink-2">{brl(subtotal)}</span>
+                  <span className="shrink-0 text-sm font-bold text-ink-2">{brl(subtotal)}</span>
                 )}
               </div>
 
@@ -504,48 +486,21 @@ export function EcDetail() {
           );
         })}
       </div>
-    </Card>
+    </SecaoPainel>
   );
 
   const ossCard = (
-    <Card padded={false}>
-      <div className="p-5"><CardTitle>Ordens de Serviço vinculadas</CardTitle></div>
+    <SecaoPainel sangrado titulo="Ordens de Serviço vinculadas">
       {(oss ?? []).length === 0 ? (
         <EmptyState title="Nenhuma OS gerada" hint="Marque itens como 'Emitir' e use o botão Emitir OS, no topo da EC." />
       ) : (
-        <Table>
-          <THead>
-            <ThId col="id" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor} />
-            <ThOrd col="numero" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>OS</ThOrd>
-            <ThOrd col="fornecedor" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Fornecedor</ThOrd>
-            <ThOrd col="itens" align="center" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Itens</ThOrd>
-            {verFinanceiro && <ThOrd col="valor" align="right" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Valor OS</ThOrd>}
-            <ThOrd col="status" align="center" ordem={ossOrdenadas.ordem} onSort={ossOrdenadas.ordenarPor}>Status</ThOrd>
-          </THead>
-          <tbody>
-            {ossOrdenadas.ordenados.map((o) => (
-              <Tr key={o.id} onClick={() => navigate(`/ordens/${o.id}`)}>
-                <TdId codigo={o.codigo} />
-                <Td className="font-bold">{o.numero}</Td>
-                <Td>{o.fornecedor.razaoSocial}</Td>
-                <Td align="center">
-                  <Badge tom={o.ecLinhaIds.length > 1 ? "info" : "neutral"}>
-                    {o.ecLinhaIds.length > 1 ? `${o.ecLinhaIds.length} consolidados` : "1 item"}
-                  </Badge>
-                </Td>
-                {verFinanceiro && <Td align="right" className="font-display font-bold">{valorDaContratacao(o.itens ?? []) ? brl(valorDaContratacao(o.itens ?? [])) : "a definir"}</Td>}
-                <Td align="center"><Badge tom={tomStatusOs[o.status]}>{o.status}</Badge></Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
+        <ListaOssDaEc oss={oss ?? []} verFinanceiro={verFinanceiro} onAbrir={(o) => navigate(`/ordens/${o.id}`)} />
       )}
-    </Card>
+    </SecaoPainel>
   );
 
   const rentabilidadeCard = (
-    <Card padded={false}>
-      <div className="p-5"><CardTitle>Rentabilidade por item</CardTitle></div>
+    <SecaoPainel sangrado titulo="Rentabilidade por item">
       {/* Em leitura os custos internos não se lançam: eles mudam a EC, e a EC
           só muda na edição — ver o botão "Editar EC". */}
       <RentabilidadeItens
@@ -554,20 +509,19 @@ export function EcDetail() {
         onExportar={() => void gerarRentabilidadeExcel(ec, gastoPorLinha)}
         onImprimir={() => navigate(`/estimativas/${ec.id}/imprimir?rentabilidade=1`)}
       />
-    </Card>
+    </SecaoPainel>
   );
 
   const subTotalCliente = t ? Math.round((t.somaCliente + t.honorariosCliente) * 100) / 100 : 0;
   const totaisCard = t ? (
-    <Card padded={false}>
-      <div className="p-5 pb-3"><CardTitle>Resumo dos Custos</CardTitle></div>
+    <SecaoPainel sangrado titulo="Resumo dos Custos">
       <div className="overflow-x-auto md:overflow-visible">
         <table className="w-full text-sm border-t border-border">
           <thead>
-            <tr className="text-left bg-[#FAFAFB] border-b border-border">
-              <th className={cx("px-4 py-2 bg-[#FAFAFB] text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Descrição</th>
-              <th className={cx("px-4 py-2 bg-[#FAFAFB] text-right text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Pólobh</th>
-              <th className={cx("px-4 py-2 bg-[#FAFAFB] text-right text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Cliente</th>
+            <tr className="text-left bg-muted/40 border-b border-border">
+              <th className={cx("px-4 py-2 bg-muted/40 text-xs font-semibold text-muted-foreground", GRUDE_CABECALHO)}>Descrição</th>
+              <th className={cx("px-4 py-2 bg-muted/40 text-right text-xs font-semibold text-muted-foreground", GRUDE_CABECALHO)}>Pólobh</th>
+              <th className={cx("px-4 py-2 bg-muted/40 text-right text-xs font-semibold text-muted-foreground", GRUDE_CABECALHO)}>Cliente</th>
             </tr>
           </thead>
           <tbody>
@@ -579,29 +533,35 @@ export function EcDetail() {
             />
             <tr className="border-b border-border-soft">
               <td className="px-4 py-2.5 font-semibold text-ink">{ec.encargosRotulo || ROTULO_ENCARGOS_PADRAO} ({rotuloTaxa(ec.encargos)})</td>
-              <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.encargos)}</td>
+              <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.encargos)}</td>
               <td className="px-4 py-2.5 text-right text-ink-3">—</td>
             </tr>
             <LinhaResumo desc="Sub-total" polobh={t.subTotalPolobh} cliente={subTotalCliente} strong />
             <tr className="bg-primary-soft">
               <td className="px-4 py-3 font-bold text-ink">Valor Total Bruto (Custo Total do Projeto)</td>
-              <td className="px-4 py-3 text-right font-display font-bold text-primary-dark whitespace-nowrap" colSpan={2}>{brl(t.valorTotalBruto)}</td>
+              <td className="px-4 py-3 text-right font-bold text-brand-forte whitespace-nowrap" colSpan={2}>{brl(t.valorTotalBruto)}</td>
             </tr>
             <tr>
-              <td className="px-4 pt-3 pb-1 text-[11.5px] font-bold italic text-ink-3" colSpan={3}>Sendo:</td>
+              <td className="px-4 pt-3 pb-1 text-2xs font-bold italic text-ink-3" colSpan={3}>Sendo:</td>
             </tr>
             <LinhaResumo desc="Faturamento Pólobh — NF Pólobh × Cliente" polobh={t.faturamentoPolobh} colSpanValor />
             <LinhaResumo desc="Faturamento Terceiros — NF's Terceiros × Cliente" polobh={t.faturamentoTerceiros} colSpanValor />
           </tbody>
         </table>
       </div>
-    </Card>
+    </SecaoPainel>
   ) : null;
 
   // Dois estados, e só (ver `domain/ec`): ou esta é a estimativa que vale no
   // projeto, ou ela está no arquivo.
   const situacao = situacaoEc(ec);
   const statusBadge = <Badge tom={TOM_SITUACAO_EC[situacao]}>{ROTULO_SITUACAO_EC[situacao]}</Badge>;
+
+  /**
+   * UM primário por tela. Com itens prontos, "Emitir OS(s)" é o comando do momento e
+   * "Editar EC" passa a secundário; sem nada a emitir, o primário volta a ser editar.
+   */
+  const podeEmitirAgora = pode("oss.editar") && ec.ativa && (emissao.prontos.length > 0 || emissao.bloqueados.length > 0);
 
   return (
     <PageShell
@@ -621,7 +581,7 @@ export function EcDetail() {
               primeiro o que se faz com a estimativa, depois o que se tira dela,
               por último o que ela gera. */}
           {podeEditar && ecEditavel(ec) && (
-            <Button size="sm" icon={<IcPencil width={16} height={16} />} onClick={() => navigate(`/estimativas/${ec.id}/editar`)}>
+            <Button size="sm" variant={podeEmitirAgora ? "secondary" : "primary"} icon={<IcPencil width={16} height={16} />} onClick={() => navigate(`/estimativas/${ec.id}/editar`)}>
               Editar EC
             </Button>
           )}
@@ -667,7 +627,7 @@ export function EcDetail() {
           <Button variant="secondary" size="sm" icon={<IcEye width={16} height={16} />} onClick={() => navigate(`/estimativas/${ec.id}/imprimir`)}>
             EC PDF
           </Button>
-          {pode("oss.editar") && ec.ativa && (emissao.prontos.length > 0 || emissao.bloqueados.length > 0) && (
+          {podeEmitirAgora && (
             <Button
               data-tour="emitir-os"
               variant="primary"
@@ -696,31 +656,29 @@ export function EcDetail() {
       // Duas barras: a de cima é o SEGUNDO CABEÇALHO do projeto — a mesma em
       // todas as páginas internas dele, para quem entra numa EC continuar
       // sabendo de onde veio. A de baixo são as vistas deste documento.
-      subabas={
-        <>
-          {ec.projetoId && <BarraProjeto projetoId={ec.projetoId} atual="ec" />}
-          {verFinanceiro && <EcSubGuias atual={subaba} onChange={setSubaba} temResumo temRentabilidade={verRentabilidade} />}
-        </>
-      }
+      subabas={ec.projetoId ? <BarraProjeto projetoId={ec.projetoId} atual="ec" /> : undefined}
+      subabasDoPainel={verFinanceiro ? <EcSubGuias atual={subaba} onChange={setSubaba} temResumo temRentabilidade={verRentabilidade} /> : undefined}
+      painel
+      painelSemRecuo
     >
       {/* A conversa da equipe fica no ALTO de todas as vistas da EC — custos,
           resumo e rentabilidade (29/09/2026): é a pauta de onde cada um tira o
           que é seu, e é uma conversa só, então as pendências dela contam uma vez.
           Fora dos blocos de cada aba de propósito: ao trocar de aba o card não é
           recriado, e o que acabou de ser dito não some. */}
-      <div className="mb-4">
+      <div className="px-5 pt-5">
         <ObservacoesGeraisEc ecId={ec.id} observacoes={ec.observacoes ?? []} usuarios={usuarios} />
       </div>
 
       {verFinanceiro && subaba === "resumo" && (
-        <div className="space-y-4">{totaisCard}</div>
+        <div>{totaisCard}</div>
       )}
       {verRentabilidade && subaba === "rentabilidade" && (
-        <div className="space-y-4">{rentabilidadeCard}</div>
+        <div>{rentabilidadeCard}</div>
       )}
 
       {subaba === "ec" && (
-        <div className="space-y-4">
+        <div>
           {/* Pílula flutuante que salta entre as pendências DESTA EC. O que a EC
               contabiliza mas mora na OS (observação, cronograma) fica de fora:
               lá é outra tela, e o salto não teria volta. */}
@@ -730,26 +688,28 @@ export function EcDetail() {
 
           {/* Cliente/Projeto só em EC avulsa; dentro de um projeto ficam em "Dados Gerais". */}
           {!ec.projetoId && (
-            <div className="grid md:grid-cols-2 gap-4">
-              <Card>
-                <Eyebrow>Cliente</Eyebrow>
-                <div className="mt-2 space-y-1.5 text-sm">
-                  <p className="font-bold text-ink">{ec.cliente.razaoSocial}</p>
-                  <p className="text-ink-2">{ec.cliente.cnpjCpf}</p>
-                  <p className="text-ink-2">{ec.cliente.endereco}</p>
-                  <p className="text-ink-2">{ec.cliente.representante.nome} · {ec.cliente.representante.email}</p>
+            <SecaoPainel titulo="Cliente e projeto">
+              <div className="grid md:grid-cols-2 gap-6">
+                <div>
+                  <Eyebrow>Cliente</Eyebrow>
+                  <div className="mt-2 space-y-1.5 text-sm">
+                    <p className="font-bold text-ink">{ec.cliente.razaoSocial}</p>
+                    <p className="text-ink-2">{ec.cliente.cnpjCpf}</p>
+                    <p className="text-ink-2">{ec.cliente.endereco}</p>
+                    <p className="text-ink-2">{ec.cliente.representante.nome} · {ec.cliente.representante.email}</p>
+                  </div>
                 </div>
-              </Card>
-              <Card>
-                <Eyebrow>Projeto</Eyebrow>
-                <div className="mt-2 space-y-1.5 text-sm">
-                  <p className="text-ink-2"><b className="text-ink">Local:</b> {ec.projeto.local}</p>
-                  <p className="text-ink-2"><b className="text-ink">Participantes:</b> {ec.projeto.participantes}</p>
-                  <p className="text-ink-2"><b className="text-ink">Evento:</b> {dataBR(ec.projeto.evento)} · {ec.projeto.horario}</p>
-                  <p className="text-ink-2"><b className="text-ink">Responsável:</b> {ec.responsavel}</p>
+                <div>
+                  <Eyebrow>Projeto</Eyebrow>
+                  <div className="mt-2 space-y-1.5 text-sm">
+                    <p className="text-ink-2"><b className="text-ink">Local:</b> {ec.projeto.local}</p>
+                    <p className="text-ink-2"><b className="text-ink">Participantes:</b> {ec.projeto.participantes}</p>
+                    <p className="text-ink-2"><b className="text-ink">Evento:</b> {dataBR(ec.projeto.evento)} · {ec.projeto.horario}</p>
+                    <p className="text-ink-2"><b className="text-ink">Responsável:</b> {ec.responsavel}</p>
+                  </div>
                 </div>
-              </Card>
-            </div>
+              </div>
+            </SecaoPainel>
           )}
 
           {/* Totais (Resumo dos Custos) permanece como último bloco da guia geral da EC */}
@@ -838,11 +798,11 @@ function LinhaResumo({
     <tr className="border-b border-border-soft">
       <td className={cx("px-4 py-2.5", strong ? "font-bold text-ink" : "font-semibold text-ink")}>{desc}</td>
       {colSpanValor ? (
-        <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink" colSpan={2}>{brl(polobh)}</td>
+        <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink" colSpan={2}>{brl(polobh)}</td>
       ) : (
         <>
-          <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink">{brl(polobh)}</td>
-          <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink">{cliente === undefined ? "" : brl(cliente)}</td>
+          <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink">{brl(polobh)}</td>
+          <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink">{cliente === undefined ? "" : brl(cliente)}</td>
         </>
       )}
     </tr>

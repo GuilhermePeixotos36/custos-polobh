@@ -58,6 +58,8 @@ import { RentabilidadeItens } from "@/components/RentabilidadeItens";
 import { EcGrupos } from "@/components/EcGrupos";
 import { NavegadorPendencias } from "@/components/NavegadorPendencias";
 import { ObservacoesGeraisEc } from "@/components/ObservacoesGeraisEc";
+import { SecaoPainel } from "@/components/padrao/SecaoPainel";
+import { AvisoEmLinha } from "@/components/padrao/AvisoEmLinha";
 import { pendenciasDaTela } from "@/domain/pendencias";
 import { comPerfilPeloDocumento, contatoDeTexto, mesclarContatos, semVazios } from "@/domain/fornecedor";
 import { useMinhasPendencias, usePendencias } from "@/store/pendencias";
@@ -639,9 +641,9 @@ export function EcForm() {
     }
   }
 
+  // As vistas da EC são SEÇÕES do painel da aba (24/11/2026), não cartões dentro dele.
   const rentabilidadeCard = verFinanceiro ? (
-    <Card padded={false}>
-      <div className="p-5"><CardTitle>Rentabilidade por item</CardTitle></div>
+    <SecaoPainel sangrado titulo="Rentabilidade por item">
       <RentabilidadeItens
         ec={ec}
         gastoPorLinha={gastoPorLinha}
@@ -649,12 +651,11 @@ export function EcForm() {
         onCustosInternos={(custosInternos) => setEc((e) => (e ? { ...e, custosInternos } : e))}
         onExportar={() => void gerarRentabilidadeExcel(ec, gastoPorLinha)}
       />
-    </Card>
+    </SecaoPainel>
   ) : null;
 
   const resumoCard = (
-    <Card padded={false}>
-      <div className="p-5 pb-3"><CardTitle>Resumo dos Custos</CardTitle></div>
+    <SecaoPainel sangrado titulo="Resumo dos Custos">
       <ResumoCustos
         t={t}
         honorarios={ec.honorarios}
@@ -666,7 +667,7 @@ export function EcForm() {
         onHonorariosRotulo={(honorariosRotulo) => upd({ honorariosRotulo })}
         onEncargosRotulo={(encargosRotulo) => upd({ encargosRotulo })}
       />
-    </Card>
+    </SecaoPainel>
   );
 
   const voltarUrl = ec.projetoId ? `/projetos/${ec.projetoId}?aba=ec` : "/projetos";
@@ -754,12 +755,9 @@ export function EcForm() {
       // Grudam com o cabeçalho: trocar de subaba no meio da lista de itens não
       // pode obrigar a voltar ao topo.
       // O segundo cabeçalho do projeto por cima das vistas da EC — ver EcDetail.
-      subabas={
-        <>
-          {ec.projetoId && <BarraProjeto projetoId={ec.projetoId} atual="ec" />}
-          <EcSubGuias atual={subaba} onChange={setSubaba} temResumo={verFinanceiro} temRentabilidade={verRentabilidade} />
-        </>
-      }
+      subabas={ec.projetoId ? <BarraProjeto projetoId={ec.projetoId} atual="ec" /> : undefined}
+      subabasDoPainel={<EcSubGuias atual={subaba} onChange={setSubaba} temResumo={verFinanceiro} temRentabilidade={verRentabilidade} />}
+      painelSemRecuo
     >
       {/* Pílula flutuante que salta entre as pendências desta EC. */}
       {subaba === "ec" && <NavegadorPendencias pendencias={pendenciasDaEc} />}
@@ -768,28 +766,30 @@ export function EcForm() {
           aparece depois que a EC existe, quando já há onde gravar. Fica no alto
           de todas as vistas (custos, resumo, rentabilidade), como conversa única. */}
       {!!ec.id && (
-        <div className="mb-4">
+        <div className="px-5 pt-5">
           <ObservacoesGeraisEc ecId={ec.id} observacoes={ec.observacoes ?? []} usuarios={usuarios} />
         </div>
       )}
 
-      {verFinanceiro && subaba === "resumo" && <div className="space-y-4">{resumoCard}</div>}
-      {verRentabilidade && subaba === "rentabilidade" && <div className="space-y-4">{rentabilidadeCard}</div>}
+      {verFinanceiro && subaba === "resumo" && <div>{resumoCard}</div>}
+      {verRentabilidade && subaba === "rentabilidade" && <div>{rentabilidadeCard}</div>}
 
       {subaba === "ec" && (
-      <div className="space-y-4">
+      <div>
         {/* Cliente e Projeto só aparecem em EC avulsa; dentro de um Projeto os dados
             ficam na aba "Dados Gerais" e não são reeditados aqui. */}
         {!temProjeto && (
         <>
         {/* Cliente */}
-        <Card>
-          <CardTitle action={
-            <Button variant="soft" size="sm" icon={<IcSearch width={15} height={15} />} onClick={consultar} disabled={cnpjLoading || !flags.consultaCnpj}>
+        <SecaoPainel
+          titulo="Cliente"
+          acoes={
+            <Button variant="secondary" size="sm" icon={<IcSearch width={15} height={15} />} onClick={consultar} disabled={cnpjLoading || !flags.consultaCnpj}>
               {cnpjLoading ? "Consultando…" : "Consultar CNPJ"}
             </Button>
-          }>Cliente</CardTitle>
-          {cnpjMsg && <div className="mb-3 text-[12.5px] text-info bg-info-soft rounded-btn px-3 py-2">{cnpjMsg}</div>}
+          }
+        >
+          {cnpjMsg && <AvisoEmLinha tom="info" className="mb-3">{cnpjMsg}</AvisoEmLinha>}
           <div className="grid md:grid-cols-2 gap-4">
             <Field label="CNPJ/CPF"><Input value={ec.cliente.cnpjCpf} onChange={(e) => updCli({ cnpjCpf: maskCpfCnpjInput(e.target.value) })} inputMode="numeric" placeholder="00.000.000/0000-00" /></Field>
             <Field label="Cliente (nome)"><Input formato="titulo" sugestoes={sugestoes.valores.clienteNome} value={ec.cliente.nome} onChange={(e) => updCli({ nome: e.target.value })} /></Field>
@@ -800,11 +800,10 @@ export function EcForm() {
             <Field label="Representante"><Input formato="titulo" sugestoes={sugestoes.valores.representante} value={ec.cliente.representante.nome} onChange={(e) => updCli({ representante: { ...ec.cliente.representante, nome: e.target.value } })} /></Field>
             <Field label="E-mail do representante"><Input sugestoes={sugestoes.valores.representanteEmail} value={ec.cliente.representante.email} onChange={(e) => updCli({ representante: { ...ec.cliente.representante, email: e.target.value } })} /></Field>
           </div>
-        </Card>
+        </SecaoPainel>
 
         {/* Projeto */}
-        <Card>
-          <CardTitle>Projeto</CardTitle>
+        <SecaoPainel titulo="Projeto">
           <div className="grid md:grid-cols-2 gap-4">
             <Field label="Título do evento" className="md:col-span-2"><Input sugestoes={sugestoes.valores.nomeProjeto} value={ec.projeto.titulo} onChange={(e) => updProj({ titulo: e.target.value })} /></Field>
             <Field label="Local"><Input formato="titulo" sugestoes={sugestoes.valores.local} value={ec.projeto.local} onChange={(e) => updProj({ local: e.target.value })} /></Field>
@@ -823,17 +822,16 @@ export function EcForm() {
             <Field label="Horário"><Input sugestoes={sugestoes.valores.horario} value={ec.projeto.horario} onChange={(e) => updProj({ horario: e.target.value })} placeholder="08h às 18h" /></Field>
             <Field label="Roteiro" className="md:col-span-2"><Textarea value={ec.projeto.roteiro} onChange={(e) => updProj({ roteiro: e.target.value })} /></Field>
           </div>
-        </Card>
+        </SecaoPainel>
         </>
         )}
 
         {/* Estimativa de custos — grupos e itens com arrastar/soltar e colapso */}
-        <Card padded={false}>
-          <div className="p-5 pb-3">
-            <CardTitle hint="Arraste pela alça para reordenar grupos e itens (inclusive entre grupos). Clique na seta para expandir/retrair.">
-              Estimativa de custos
-            </CardTitle>
-          </div>
+        <SecaoPainel
+          sangrado
+          titulo="Estimativa de custos"
+          descricao="Arraste pela alça para reordenar grupos e itens (inclusive entre grupos). Clique na seta para expandir/retrair."
+        >
           <div data-tour="ec-grupos" className="px-5 pb-5">
             <EcGrupos
               linhas={ec.linhas}
@@ -848,7 +846,7 @@ export function EcForm() {
               oss={ossData ?? undefined}
             />
           </div>
-        </Card>
+        </SecaoPainel>
 
         {/* Totais (Resumo dos Custos) permanece como último bloco da guia geral da EC — só financeiro */}
         {verFinanceiro && resumoCard}
@@ -882,7 +880,7 @@ function TaxaEditor({ cfg, onChange, comMinimo = false }: { cfg: TaxaConfig; onC
   return (
     <div className="inline-flex items-center gap-1.5 flex-wrap">
       <Select
-        className="!h-8 !w-[68px] !px-2 !text-[12px]"
+        className="h-8! w-[68px]! px-2! text-xs!"
         value={cfg.modo}
         onChange={(e) => {
           const modo = e.target.value as TaxaConfig["modo"];
@@ -896,20 +894,20 @@ function TaxaEditor({ cfg, onChange, comMinimo = false }: { cfg: TaxaConfig; onC
         <>
           <div className="relative">
             <NumberInput
-              className="!h-8 !w-24 !px-2 !pr-6 !text-[12px] text-right"
+              className="h-8! w-24! px-2! pr-6! text-xs! text-right"
               min={0}
               max={100}
               step={0.01}
               value={Math.round(limitarPercentual(cfg.valor || 0) * 10000) / 100}
               onValue={(v) => onChange({ ...cfg, modo: "percentual", valor: limitarPercentual((v || 0) / 100) })}
             />
-            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[12px] text-ink-3">%</span>
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-ink-3">%</span>
           </div>
           {comMinimo && (
-            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3">
+            <label className="inline-flex items-center gap-1.5 text-2xs text-ink-3">
               mín.
               <CurrencyInput
-                className="!h-8 !w-28 !px-2 !text-[12px]"
+                className="h-8! w-28! px-2! text-xs!"
                 value={cfg.minimo || 0}
                 onValue={(v) => onChange({ ...cfg, minimo: v })}
                 title="Taxa mínima: quando o percentual render menos que este valor, cobra-se o mínimo"
@@ -918,7 +916,7 @@ function TaxaEditor({ cfg, onChange, comMinimo = false }: { cfg: TaxaConfig; onC
           )}
         </>
       ) : (
-        <CurrencyInput className="!h-8 !w-32 !px-2 !text-[12px]" value={cfg.valor || 0} onValue={(v) => onChange({ ...cfg, modo: "fixo", valor: v })} />
+        <CurrencyInput className="h-8! w-32! px-2! text-xs!" value={cfg.valor || 0} onValue={(v) => onChange({ ...cfg, modo: "fixo", valor: v })} />
       )}
     </div>
   );
@@ -947,16 +945,16 @@ function ResumoCustos({
   onEncargosRotulo: (v: string) => void;
 }) {
   const rotuloClasse =
-    "font-semibold text-ink bg-transparent outline-none border-b border-dashed border-transparent hover:border-border focus:border-primary-dark min-w-0 flex-1 mr-2";
+    "font-semibold text-ink bg-transparent outline-hidden border-b border-dashed border-transparent hover:border-border focus:border-primary min-w-0 flex-1 mr-2";
   const subTotalCliente = Math.round((t.somaCliente + t.honorariosCliente) * 100) / 100;
   return (
     <div className="overflow-x-auto md:overflow-visible">
       <table className="w-full text-sm border-t border-border">
         <thead>
-          <tr className="text-left bg-[#FAFAFB] border-b border-border">
-            <th className={cx("px-4 py-2 bg-[#FAFAFB] text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Descrição</th>
-            <th className={cx("px-4 py-2 bg-[#FAFAFB] text-right text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Pólobh</th>
-            <th className={cx("px-4 py-2 bg-[#FAFAFB] text-right text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-3", GRUDE_CABECALHO)}>Cliente</th>
+          <tr className="text-left bg-muted/40 border-b border-border">
+            <th className={cx("px-4 py-2 bg-muted/40 text-xs font-semibold text-muted-foreground", GRUDE_CABECALHO)}>Descrição</th>
+            <th className={cx("px-4 py-2 bg-muted/40 text-right text-xs font-semibold text-muted-foreground", GRUDE_CABECALHO)}>Pólobh</th>
+            <th className={cx("px-4 py-2 bg-muted/40 text-right text-xs font-semibold text-muted-foreground", GRUDE_CABECALHO)}>Cliente</th>
           </tr>
         </thead>
         <tbody>
@@ -967,10 +965,10 @@ function ResumoCustos({
                 <input className={rotuloClasse} value={honorariosRotulo ?? ""} placeholder={ROTULO_HONORARIOS_PADRAO} onChange={(e) => onHonorariosRotulo(e.target.value)} title="Rótulo editável — aparece também na planilha" />
                 <TaxaEditor cfg={honorarios} onChange={onHonorarios} comMinimo />
               </div>
-              <p className="mt-1 text-[11.5px] text-ink-3">{rotuloTaxa(honorarios, t.honorariosMinimoAplicado)}</p>
+              <p className="mt-1 text-2xs text-ink-3">{rotuloTaxa(honorarios, t.honorariosMinimoAplicado)}</p>
             </td>
-            <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.honorariosPolobh)}</td>
-            <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.honorariosCliente)}</td>
+            <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.honorariosPolobh)}</td>
+            <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.honorariosCliente)}</td>
           </tr>
           <tr className="border-b border-border-soft">
             <td className="px-4 py-2.5">
@@ -979,16 +977,16 @@ function ResumoCustos({
                 <TaxaEditor cfg={encargos} onChange={onEncargos} />
               </div>
             </td>
-            <td className="px-4 py-2.5 text-right font-display font-bold text-ink whitespace-nowrap">{brl(t.encargos)}</td>
+            <td className="px-4 py-2.5 text-right font-bold text-ink whitespace-nowrap">{brl(t.encargos)}</td>
             <td className="px-4 py-2.5 text-right text-ink-3">—</td>
           </tr>
           <ResumoLinha desc="Sub-total" polobh={t.subTotalPolobh} cliente={subTotalCliente} strong />
           <tr className="bg-primary-soft">
             <td className="px-4 py-3 font-bold text-ink">Valor Total Bruto (Custo Total do Projeto)</td>
-            <td className="px-4 py-3 text-right font-display font-bold text-primary-dark whitespace-nowrap" colSpan={2}>{brl(t.valorTotalBruto)}</td>
+            <td className="px-4 py-3 text-right font-bold text-brand-forte whitespace-nowrap" colSpan={2}>{brl(t.valorTotalBruto)}</td>
           </tr>
           <tr>
-            <td className="px-4 pt-3 pb-1 text-[11.5px] font-bold italic text-ink-3" colSpan={3}>Sendo:</td>
+            <td className="px-4 pt-3 pb-1 text-2xs font-bold italic text-ink-3" colSpan={3}>Sendo:</td>
           </tr>
           <ResumoLinha desc="Faturamento Pólobh — NF Pólobh × Cliente" polobh={t.faturamentoPolobh} colSpanValor />
           <ResumoLinha desc="Faturamento Terceiros — NF's Terceiros × Cliente" polobh={t.faturamentoTerceiros} colSpanValor />
@@ -1016,11 +1014,11 @@ function ResumoLinha({
     <tr className="border-b border-border-soft">
       <td className={cx("px-4 py-2.5", strong ? "font-bold text-ink" : "font-semibold text-ink")}>{desc}</td>
       {colSpanValor ? (
-        <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink" colSpan={2}>{brl(polobh)}</td>
+        <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink" colSpan={2}>{brl(polobh)}</td>
       ) : (
         <>
-          <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink">{brl(polobh)}</td>
-          <td className="px-4 py-2.5 text-right whitespace-nowrap font-display font-bold text-ink">{cliente === undefined ? "" : brl(cliente)}</td>
+          <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink">{brl(polobh)}</td>
+          <td className="px-4 py-2.5 text-right whitespace-nowrap font-bold text-ink">{cliente === undefined ? "" : brl(cliente)}</td>
         </>
       )}
     </tr>
