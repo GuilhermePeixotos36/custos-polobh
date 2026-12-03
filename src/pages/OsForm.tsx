@@ -80,6 +80,7 @@ import { TextosJaUsados } from "@/components/TextosJaUsados";
 import { destacarElemento, idAncoraPendencia, idBlocoGrupoExtra } from "@/lib/destaque";
 import { Chevron, idSecao, useSecaoRecolhivel } from "@/components/layout/Recolher";
 import { ancoraCronogramaOs, pendenciasDaTela } from "@/domain/pendencias";
+import { NavegadorPendencias } from "@/components/NavegadorPendencias";
 import {
   bvDaContratacao,
   bvDoItem,
@@ -2200,6 +2201,11 @@ export function OsForm() {
           </ul>
         )}
       </section>
+
+      {/* A PÍLULA DAS MINHAS PENDÊNCIAS (03/12/2026, Marisa): a mesma da EC, no canto de baixo,
+          saltando entre as pendências desta OS — observações com a vez da pessoa, campos a
+          preencher, cronograma. Vale também para a OS emitida, onde a lista acima não aparece. */}
+      <NavegadorPendencias pendencias={pendenciasAbertasDaOs} />
 
       <div className="space-y-4">
         {/* A CONVERSA vem primeiro (pedido de 09/09/2026), e com o mesmo rótulo
