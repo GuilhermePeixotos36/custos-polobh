@@ -782,3 +782,15 @@ describe("item aprovado sem os dados do fornecedor", () => {
     expect(com({ statusAprovacao: "OK", statusOs: "Não se Aplica" })).toHaveLength(0);
   });
 });
+
+describe("passar a observação adiante (Marisa, 03/12/2026)", () => {
+  it("quem responde @mencionando outra pessoa sai da vez: a pendência vai só para ela", () => {
+    const usuarios = ["Carol Estelian", "Marisa M. Coelho", "Tiago Alkimim"];
+    const o = {
+      id: "x", texto: "@Tiago Alkimim  e @Marisa M. Coelho  - cálculo do BV e ISS deve ser revisto", autorId: "c", criadoEm: "",
+      autorNome: "Carol Estelian (cp)", resolvida: false, responsavelNome: "",
+      respostas: [{ id: "r", texto: "@Tiago Alkimim  - Deixo esta pendência para sua solução. Ok!?", autorId: "m", criadoEm: "", autorNome: "Marisa M. Coelho" }],
+    } as unknown as Observacao;
+    expect(destinatariosDaVez(o, usuarios)).toEqual(["Tiago Alkimim"]);
+  });
+});
