@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { NavLink, useNavigate } from "react-router-dom";
 import { NAV } from "./nav";
 import { useAuth, ROTULO_PAPEL } from "@/store/auth";
@@ -11,44 +12,62 @@ import { cx } from "@/lib/format";
 import { useMinhasPendencias } from "@/store/pendencias";
 import { abrirSuporte, useSuporte } from "@/store/suporte";
 
-/** A curva da abertura: sai rápido e assenta devagar, sem quique. */
-const CURVA_MENU = "ease-[cubic-bezier(0.22,1,0.36,1)]";
-
-/** O botão de uma tela no menu: quadrado em repouso, cresce quando o nome abre. */
+/** O botão de uma tela no menu: só o ícone, num quadrado (03/12/2026). */
 const classeDoItem = (ativo: boolean) =>
   cx(
-    "group flex h-10 min-w-10 shrink-0 items-center rounded-btn px-2.5 text-[13px] font-semibold whitespace-nowrap",
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-btn",
     "transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
     ativo ? "bg-primary-soft text-primary-dark" : "text-ink-2 hover:bg-[#F5F6F8] hover:text-ink"
   );
 
 /**
- * O nome da tela, que abre para a direita. `aberto` o mantém à vista (a tela
- * atual); nos outros, quem abre é o mouse ou o foco do teclado.
+ * A DICA DO MENU (03/12/2026): o nome da tela num balão escuro logo abaixo do ícone, ao passar o
+ * mouse ou chegar pelo teclado. Substitui o nome que se abria para a direita e empurrava os
+ * vizinhos. Vai por portal porque a barra corta o que sai dela (rolagem horizontal).
  */
-function RotuloDoItem({ aberto, children }: { aberto: boolean; children: string }) {
+function DicaDoMenu({ texto, children }: { texto: string; children: ReactNode }) {
+  const ancora = useRef<HTMLSpanElement>(null);
+  const espera = useRef<number>();
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [visivel, setVisivel] = useState(false);
+
+  const mostrar = () => {
+    window.clearTimeout(espera.current);
+    espera.current = window.setTimeout(() => {
+      const r = ancora.current?.getBoundingClientRect();
+      if (!r) return;
+      setPos({ x: r.left + r.width / 2, y: r.bottom + 8 });
+      requestAnimationFrame(() => setVisivel(true));
+    }, 120);
+  };
+  const esconder = () => {
+    window.clearTimeout(espera.current);
+    setVisivel(false);
+    setPos(null);
+  };
+  useEffect(() => () => window.clearTimeout(espera.current), []);
+
   return (
-    <span
-      aria-hidden
-      className={cx(
-        "grid transition-[grid-template-columns] duration-300 motion-reduce:transition-none",
-        CURVA_MENU,
-        aberto ? "grid-cols-[1fr]" : "grid-cols-[0fr] group-hover:grid-cols-[1fr] group-focus-visible:grid-cols-[1fr]"
-      )}
-    >
-      <span className="min-w-0 overflow-hidden">
-        <span
-          className={cx(
-            "block pl-2.5 pr-1 transition-[opacity,transform] duration-200 motion-reduce:transition-none",
-            CURVA_MENU,
-            aberto
-              ? "opacity-100 translate-x-0"
-              : "opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-75 group-focus-visible:opacity-100 group-focus-visible:translate-x-0"
-          )}
-        >
-          {children}
-        </span>
-      </span>
+    <span ref={ancora} className="inline-flex" onMouseEnter={mostrar} onMouseLeave={esconder} onFocus={mostrar} onBlur={esconder}>
+      {children}
+      {pos &&
+        createPortal(
+          <span
+            role="tooltip"
+            style={{ left: pos.x, top: pos.y }}
+            className={cx(
+              "pointer-events-none fixed z-[100] -translate-x-1/2 whitespace-nowrap rounded-[8px] bg-[#1F2128] px-2.5 py-1.5",
+              "text-[12px] font-semibold text-white shadow-[0_6px_20px_rgba(15,17,23,0.22)]",
+              "transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+              visivel ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-1"
+            )}
+          >
+            {/* a setinha apontando para o ícone */}
+            <span aria-hidden className="absolute left-1/2 -top-1 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] bg-[#1F2128]" />
+            <span className="relative">{texto}</span>
+          </span>,
+          document.body
+        )}
     </span>
   );
 }
@@ -70,22 +89,17 @@ export function TopNav() {
 
       {/* `data-tour`: âncoras do tour guiado (src/tour). São só marcas de
           posição — nada de comportamento depende delas. */}
-      {/* O MENU EM ÍCONES (27/11/2026). Em repouso cada tela é só o seu ícone; o
-          nome abre para a direita ao passar o mouse (ou ao chegar pelo teclado)
-          e recolhe ao sair. A tela em que se está fica aberta e laranja, como
-          sempre — é ela que diz "você está aqui". Com nove telas no menu, os
-          nomes todos à vista já não cabiam num notebook.
-
-          A abertura é a coluna de uma grade indo de 0fr a 1fr: a largura anima
-          até o tamanho exato de cada nome, sem medir nada. O texto entra um
-          instante depois, deslizando 4px — é o que dá a sensação de "abrir". */}
+      {/* O MENU EM ÍCONES: cada tela é só o seu ícone, e a tela em que se está fica
+          laranja. O nome aparece numa dica abaixo do ícone ao passar o mouse ou chegar
+          pelo teclado (03/12/2026 — antes ele se abria para a direita, empurrando os
+          vizinhos). */}
       <nav data-tour="topnav" className="hidden md:flex items-center gap-2 overflow-x-auto flex-1 min-w-0 pl-2">
         {itens.map((i) =>
           /* Quem abre painel não navega: a tela de trás continua inteira, que é
              o ponto do Help Desk (ver `NavItem.painel`). */
-          i.painel ? (
+          <DicaDoMenu key={i.to} texto={i.label}>
+          {i.painel ? (
             <button
-              key={i.to}
               type="button"
               data-tour={`nav-${i.to.replace("/", "")}`}
               onClick={() => abrirSuporte()}
@@ -93,18 +107,16 @@ export function TopNav() {
               className={classeDoItem(painelAberto)}
             >
               <span className="shrink-0">{i.icon}</span>
-              <RotuloDoItem aberto={painelAberto}>{i.label}</RotuloDoItem>
             </button>
           ) : (
             <NavLink
-              key={i.to}
               data-tour={`nav-${i.to.replace("/", "")}`}
               to={i.to}
               end={i.to === "/"}
               aria-label={i.label}
               className={({ isActive }) => classeDoItem(isActive)}
             >
-              {({ isActive }) => (
+              {() => (
                 <>
                   <span className="shrink-0 relative">
                     {i.icon}
@@ -117,11 +129,11 @@ export function TopNav() {
                       />
                     )}
                   </span>
-                  <RotuloDoItem aberto={isActive}>{i.label}</RotuloDoItem>
                 </>
               )}
             </NavLink>
-          )
+          )}
+          </DicaDoMenu>
         )}
       </nav>
       {/* CELULAR (15/10/2026): os ícones do menu disputavam a barra de cima com
