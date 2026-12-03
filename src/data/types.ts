@@ -152,7 +152,13 @@ export interface Fornecedor {
   endereco: string;
   inscricaoEstadual: string;
   inscricaoMunicipal: string;
+  /** A conta principal (a última usada numa OS) — o que o resto do app já lia. */
   dadosBancarios: DadosBancarios;
+  /**
+   * TODAS as contas do fornecedor (03/12/2026, Tiago): há quem receba em mais de uma. Na OS, a
+   * forma de pagamento "Dados bancários" escolhe uma delas. Ver `domain/contasBancarias`.
+   */
+  contasBancarias?: DadosBancarios[];
   representante: string;
   telefone: string;
   email: string;

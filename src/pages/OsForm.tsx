@@ -47,6 +47,7 @@ import {
 import { datasDoEvento, ETAPAS_CRONOGRAMA, horariosDoEvento } from "@/domain/projeto";
 import { bancariosDoHistorico, bancariosVazios, cadastroAtualizadoPelaOs, comPerfilPeloDocumento, doCadastro, opcoesPerfilTributario, semVazios } from "@/domain/fornecedor";
 import { listarBancos } from "@/lib/bancos";
+import { mesmaConta, rotuloConta } from "@/domain/contasBancarias";
 import { useEmpresas } from "@/store/empresas";
 import { consultarCnpj } from "@/lib/cnpj";
 import { AVISO_ORIGEM, buscarPorDocumento, documentoCompleto, ieDaBusca, useAoCompletarDocumento } from "@/lib/buscaPorDocumento";
@@ -105,6 +106,7 @@ import { apagarRascunho, guardarRascunho, lerRascunho } from "@/lib/rascunhoLoca
 import { mesmoConteudo } from "@/lib/mesmoConteudo";
 import { podeDescartar } from "@/lib/cancelarEdicao";
 import type {
+  DadosBancarios,
   GrupoExtraOs,
   TomadorAvulso,
   ItemExtraOs,
@@ -749,6 +751,27 @@ export function OsForm() {
     setBancoDaOs(h.deOs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editando, cnpjDaOs, ossDoHistorico]);
+
+  /**
+   * AS CONTAS DO CADASTRO (03/12/2026, Tiago): o fornecedor pode ter várias. Com a forma de
+   * pagamento "Dados bancários", a OS escolhe uma delas — e uma conta digitada aqui que ainda não
+   * esteja no cadastro entra na lista dele ao salvar (`domain/contasBancarias`).
+   */
+  const [contasCadastro, setContasCadastro] = useState<DadosBancarios[]>([]);
+  useEffect(() => {
+    const doc = cnpjDaOs.replace(/\D/g, "");
+    if (doc.length !== 11 && doc.length !== 14) {
+      setContasCadastro([]);
+      return;
+    }
+    let vivo = true;
+    void repo.fornecedores
+      .porCnpj(cnpjDaOs)
+      .then((f) => vivo && setContasCadastro(f?.contasBancarias ?? []))
+      .catch(() => vivo && setContasCadastro([]));
+    return () => { vivo = false; };
+  }, [cnpjDaOs]);
+  const indiceContaEscolhida = os ? contasCadastro.findIndex((c) => mesmaConta(c, os.fornecedor.dadosBancarios)) : -1;
 
   /**
    * CPF/CNPJ DIGITADO no bloco do fornecedor (18/11/2026, Marisa): completo, a
@@ -3148,7 +3171,17 @@ export function OsForm() {
               </LinhaOs>
             )}
             <LinhaOs id={ID_FORMA_PAGAMENTO} label="Forma de Pagamento" obrigatorio hint="(por onde o fornecedor recebe)">
-              <Select value={meioPagamento} onChange={(e) => updFin({ meioPagamento: e.target.value as MeioPagamento | "" })}>
+              <Select
+                value={meioPagamento}
+                onChange={(e) => {
+                  const meio = e.target.value as MeioPagamento | "";
+                  updFin({ meioPagamento: meio });
+                  // "Dados bancários" sem conta na OS: já vem a principal do cadastro.
+                  if (meio === "Dados bancários" && bancariosVazios(os.fornecedor.dadosBancarios) && contasCadastro[0]) {
+                    updB(contasCadastro[0]);
+                  }
+                }}
+              >
                 <option value="">Selecione…</option>
                 {MEIOS_PAGAMENTO.map((m) => <option key={m}>{m}</option>)}
               </Select>
@@ -3156,6 +3189,20 @@ export function OsForm() {
             {/* A conta do fornecedor só existe na tela quando é por ela que se paga. */}
             {meioPagamento === "Dados bancários" && (
               <>
+                {contasCadastro.length > 0 && (
+                  <LinhaOs label="Conta do Cadastro" hint={`(${contasCadastro.length} ${contasCadastro.length === 1 ? "conta cadastrada" : "contas cadastradas"} deste fornecedor)`}>
+                    <Select
+                      value={indiceContaEscolhida >= 0 ? String(indiceContaEscolhida) : ""}
+                      onChange={(e) => {
+                        const c = contasCadastro[Number(e.target.value)];
+                        if (c) updB({ ...c });
+                      }}
+                    >
+                      {indiceContaEscolhida < 0 && <option value="">{bancariosVazios(os.fornecedor.dadosBancarios) ? "Escolha a conta…" : "Outra conta (digitada abaixo)"}</option>}
+                      {contasCadastro.map((c, i) => <option key={i} value={i}>{rotuloConta(c)}</option>)}
+                    </Select>
+                  </LinhaOs>
+                )}
                 <LinhaOs label="Tipo da Conta">
                   <Select value={os.fornecedor.dadosBancarios.tipoConta} onChange={(e) => updB({ tipoConta: e.target.value as Fornecedor["dadosBancarios"]["tipoConta"] })}>
                     <option value="">Selecione…</option>

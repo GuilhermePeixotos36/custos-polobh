@@ -6,7 +6,7 @@
  * campos; o documento é conferido e não pode se repetir; os contatos são uma
  * linha por meio de contato. As regras estão em `domain/fornecedorCadastro`.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
 import { InscricaoMunicipalInput } from "@/components/InscricaoMunicipalInput";
 import { Button, Field, Input, TelefoneInput, Select, CarregandoTela } from "@/components/ui";
@@ -24,7 +24,9 @@ import {
 } from "@/domain/fornecedorCadastro";
 import { cx, maskCpfCnpjInput, onlyDigits } from "@/lib/format";
 import { toast } from "@/store/toast";
-import type { Fornecedor } from "@/data/types";
+import { listarBancos } from "@/lib/bancos";
+import { contaVazia, limparContas } from "@/domain/contasBancarias";
+import type { DadosBancarios, Fornecedor } from "@/data/types";
 import { Bloco, ErroCampo, Janela } from "./pecas";
 
 const PERFIL_PF = "Pessoa Física (Recibo Simples)";
@@ -34,6 +36,7 @@ export const novoFornecedor = (): Fornecedor => ({
   id: "", razaoSocial: "", apelido: "", nomeFantasia: "", cnpj: "", perfilTributario: "", endereco: "",
   inscricaoEstadual: "", inscricaoMunicipal: "",
   dadosBancarios: { tipoConta: "", banco: "", agencia: "", conta: "", chavePix: "" },
+  contasBancarias: [],
   representante: "", telefone: "", email: "", contatos: [],
 });
 
@@ -51,12 +54,27 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
     const l = linhasDosContatos(inicial.contatos);
     return l.length ? l : [linhaContatoVazia()];
   });
+  // CONTAS BANCÁRIAS (03/12/2026, Tiago): uma ou várias; sempre há uma linha pronta para preencher.
+  const [contas, setContas] = useState<DadosBancarios[]>(() => {
+    const l = limparContas(inicial.contasBancarias?.length ? inicial.contasBancarias : [inicial.dadosBancarios]);
+    return l.length ? l : [contaVazia()];
+  });
+  const [bancos, setBancos] = useState<string[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    void listarBancos().then((l) => vivo && setBancos(l)).catch(() => {});
+    return () => { vivo = false; };
+  }, []);
+  const mudarConta = (i: number, patch: Partial<DadosBancarios>) =>
+    setContas((atuais) => atuais.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  const removerConta = (i: number) =>
+    setContas((atuais) => (atuais.length === 1 ? [contaVazia()] : atuais.filter((_, j) => j !== i)));
   const [erros, setErros] = useState<ErrosCadastroFornecedor>({});
   const [aviso, setAviso] = useState("");
   const [consultando, setConsultando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   // Cadastro aberto e mexido: F5, fechar a aba ou sair da tela pedem confirmação.
-  useAvisoDeSaida({ f, linhas });
+  useAvisoDeSaida({ f, linhas, contas });
 
   const upd = (patch: Partial<Fornecedor>) => setF((atual) => ({ ...atual, ...patch }));
   const apelidoAutomatico = useMemo(() => gerarApelidoFornecedor(f.nomeFantasia, f.razaoSocial), [f.nomeFantasia, f.razaoSocial]);
@@ -140,7 +158,14 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
     }
     setSalvando(true);
     try {
-      const pronto = { ...(tipo === "CPF" ? semCamposDeEmpresa(f) : f), contatos: contatosDasLinhas(linhas) };
+      const listaContas = limparContas(contas);
+      const pronto = {
+        ...(tipo === "CPF" ? semCamposDeEmpresa(f) : f),
+        contatos: contatosDasLinhas(linhas),
+        contasBancarias: listaContas,
+        // A principal é a primeira da lista (a que a OS sugere primeiro).
+        dadosBancarios: listaContas[0] ?? contaVazia(),
+      };
       const salvo = await repo.fornecedores.salvar(pronto);
       toast(f.id ? "Fornecedor salvo." : "Fornecedor cadastrado.", "success");
       onSalvo(salvo);
@@ -274,6 +299,48 @@ export function FormularioFornecedor({ inicial, todos, onClose, onSalvo }: {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Telefone"><TelefoneInput value={f.telefone} onChange={(v) => upd({ telefone: v })} /></Field>
             <Field label="E-mail"><Input type="email" value={f.email} onChange={(e) => upd({ email: e.target.value })} placeholder="contato@empresa.com.br" /></Field>
+          </div>
+        </Bloco>
+
+        {/* DADOS BANCÁRIOS: uma conta por linha; o "+" abre outra. Na OS, a forma de pagamento
+            "Dados bancários" escolhe entre elas. */}
+        <Bloco titulo="Dados bancários">
+          <div className="space-y-3">
+            {contas.map((c, i) => (
+              <div key={i} className="rounded-btn border border-border-soft p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[12px] font-bold text-ink-2">Conta {i + 1}{i === 0 && contas.length > 1 ? " (principal)" : ""}</span>
+                  <button type="button" onClick={() => removerConta(i)} title="Remover esta conta" aria-label={`Remover a conta ${i + 1}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-btn text-ink-3 hover:bg-danger-soft hover:text-danger input-focus">
+                    <IcTrash width={15} height={15} />
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)_8rem_10rem]">
+                  <Field label="Tipo">
+                    <Select value={c.tipoConta} onChange={(e) => mudarConta(i, { tipoConta: e.target.value as DadosBancarios["tipoConta"] })} aria-label={`Tipo da conta ${i + 1}`}>
+                      <option value="">—</option>
+                      <option value="PF">PF</option>
+                      <option value="PJ">PJ</option>
+                    </Select>
+                  </Field>
+                  <Field label="Banco">
+                    <Input value={c.banco} sugestoes={bancos} onChange={(e) => mudarConta(i, { banco: e.target.value })} placeholder="Escolha da lista ou digite" aria-label={`Banco da conta ${i + 1}`} />
+                  </Field>
+                  <Field label="Agência">
+                    <Input value={c.agencia} onChange={(e) => mudarConta(i, { agencia: e.target.value })} inputMode="numeric" aria-label={`Agência da conta ${i + 1}`} />
+                  </Field>
+                  <Field label="Conta">
+                    <Input value={c.conta} onChange={(e) => mudarConta(i, { conta: e.target.value })} aria-label={`Número da conta ${i + 1}`} />
+                  </Field>
+                  <Field label="Chave Pix" className="sm:col-span-4">
+                    <Input value={c.chavePix} onChange={(e) => mudarConta(i, { chavePix: e.target.value })} placeholder="CPF/CNPJ, e-mail, telefone ou chave aleatória" aria-label={`Chave Pix da conta ${i + 1}`} />
+                  </Field>
+                </div>
+              </div>
+            ))}
+            <Button variant="secondary" size="sm" icon={<IcPlus width={15} height={15} />} onClick={() => setContas((a) => [...a, contaVazia()])}>
+              Adicionar outra conta
+            </Button>
           </div>
         </Bloco>
 

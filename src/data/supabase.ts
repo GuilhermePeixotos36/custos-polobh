@@ -88,6 +88,7 @@ import type {
   Usuario,
 } from "./types";
 import type { PosseDeEdicao } from "@/domain/travaEdicao";
+import { comAContaPrincipal } from "@/domain/contasBancarias";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -306,6 +307,8 @@ function mapFornecedor(r: any): Fornecedor {
     inscricaoEstadual: r.inscricao_estadual ?? "",
     inscricaoMunicipal: r.inscricao_municipal ?? "",
     dadosBancarios: r.dados_bancarios ?? { tipoConta: "", banco: "", agencia: "", conta: "", chavePix: "" },
+    // Antes da migração 20261203100000 a lista não existe: vale a conta única.
+    contasBancarias: comAContaPrincipal(Array.isArray(r.contas_bancarias) ? r.contas_bancarias : [], r.dados_bancarios),
     representante: contato.representante ?? "",
     telefone: contato.telefone ?? "",
     email: contato.email ?? "",
@@ -328,6 +331,10 @@ function fornecedorRow(cru: Fornecedor) {
     inscricao_estadual: f.inscricaoEstadual,
     inscricao_municipal: f.inscricaoMunicipal,
     dados_bancarios: f.dadosBancarios,
+    // A conta que a OS passou a usar entra na lista do cadastro (ver `domain/contasBancarias`).
+    // Sem a lista no objeto (quem salvou não a leu), ela não vai: o banco mantém a gravada e só
+    // acrescenta a principal, se for nova (gatilho `fornecedores_conta_principal_na_lista`).
+    ...(f.contasBancarias ? { contas_bancarias: comAContaPrincipal(f.contasBancarias, f.dadosBancarios) } : {}),
     contato: { representante: f.representante, telefone: f.telefone, email: f.email },
     cnaes: f.cnaes ?? [],
     contatos: limparContatos(f.contatos ?? []),
