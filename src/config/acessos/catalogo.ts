@@ -65,6 +65,8 @@ export const CATALOGO: ModuloAcesso[] = [
           // Ações em lote da lista de OS (27/11/2026) — ver `domain/loteOs`.
           { chave: "status_lote", rotulo: "Alterar o status das OS em lote" },
           { chave: "excluir", rotulo: "Excluir OS (definitivo)" },
+          // 04/12/2026: a OS resumida que o financeiro manda ao diretor financeiro.
+          { chave: "resumo_financeiro", rotulo: "Baixar a OS simplificada do financeiro" },
         ],
       },
       {

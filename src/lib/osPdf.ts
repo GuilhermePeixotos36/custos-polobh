@@ -54,3 +54,19 @@ export async function entregarOsPdf(
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return pasta;
 }
+
+/**
+ * OS SIMPLIFICADA DO FINANCEIRO (04/12/2026): o resumo que o financeiro manda ao diretor
+ * financeiro. Só baixa — não emite, não muda status e não vai para a pasta do projeto.
+ */
+export async function baixarOsSimplificada(os: Os, ec: Ec): Promise<void> {
+  const viva = await comDadosAtuaisDoProjeto(ec);
+  const modelo = montarOsDocumento(osComDadosAtuais(os, viva), viva, {
+    restrito: true,
+    simplificada: true,
+    empresas: useEmpresas.getState().empresas,
+  });
+  const { gerarOsPdf } = await import("@/lib/pdf/os");
+  const bytes = await gerarOsPdf(modelo, `${os.numero} - Resumo Financeiro`);
+  baixarArquivo(blobDoPdf(bytes), `${nomeArquivo(os.numero)} - Resumo Financeiro.pdf`, "OS simplificada do financeiro");
+}

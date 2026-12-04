@@ -63,7 +63,7 @@ import { urlCredenciamento } from "@/lib/links";
 import { calcularAcerto, type CampoAcerto } from "@/domain/acertoFinanceiro";
 import { clausulasPadrao, modeloDaOs, type ChaveClausula, type ClausulasDaCasa, type ModeloContrato } from "@/domain/contratoModelo";
 import { ContratoPreview } from "@/components/ContratoPreview";
-import { entregarOsPdf } from "@/lib/osPdf";
+import { baixarOsSimplificada, entregarOsPdf } from "@/lib/osPdf";
 import { useAbreNoTab } from "@/hooks/useNavegacaoPorTeclado";
 import { DOCUMENTOS_DO_FATURAMENTO, MEIOS_PAGAMENTO, meioDePagamento, prazoDePagamento, type MeioPagamento } from "@/domain/pagamentoOs";
 import { quantidadeDoContrato } from "@/domain/contratoDocumento";
@@ -374,6 +374,7 @@ export function OsForm() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const pode = useAuth((s) => s.pode);
+  const podeAcao = useAuth((s) => s.podeAcao);
   const nomeUsuario = useAuth((s) => s.usuario?.nome);
   /** O texto padrão das cláusulas, como a casa o editou em Configurações › Contratos. */
   const [clausulasCasa, setClausulasCasa] = useState<ClausulasDaCasa>({});
@@ -2067,6 +2068,23 @@ export function OsForm() {
           >
             OS PDF
           </Button>
+
+          {/* OS SIMPLIFICADA DO FINANCEIRO (04/12/2026): fornecedor, item, faturamento e
+              acertos, para o diretor financeiro. Permissão própria: oss · resumo_financeiro. */}
+          {podeAcao("oss", "resumo_financeiro") && os.id && ecCtx && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<IcDownload width={16} height={16} />}
+              title="Baixa o PDF resumido para o diretor financeiro: fornecedor, item, faturamento e acertos financeiros"
+              onClick={() => {
+                if (sujo) return toast("Salve a OS antes de baixar o resumo: o PDF sai do que está gravado.", "info");
+                void baixarOsSimplificada(os, ecCtx).catch((e) => toast(`Não foi possível gerar o resumo: ${(e as Error).message}`, "danger"));
+              }}
+            >
+              OS Simplificada
+            </Button>
+          )}
 
           {/* CONTRATO EM PDF (11/11/2026) — o documento que o fornecedor assina,
               nos modelos Corporativo e Cultural da casa. Só aparece quando a EC
