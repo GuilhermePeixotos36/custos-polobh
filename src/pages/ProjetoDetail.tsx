@@ -1752,6 +1752,8 @@ function ChecklistPainel({
         onRemoverVarios={(itens) => void estado.removerVarios(itens)}
         onSincronizar={() => void estado.sincronizar()}
         itensNovosNoModelo={estado.itensNovosNoModelo}
+        dataEvento={estado.dataEvento}
+        feriados={estado.feriados}
         pendenciasPorItem={pendenciasPorItem}
         minhasPendencias={pendencias}
         topo={topo}
