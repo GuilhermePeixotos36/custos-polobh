@@ -74,3 +74,19 @@ describe("a forma de pagamento no documento da OS (PDF)", () => {
     expect(valorDe(blocos, "Forma de Pagamento")).toEqual([]);
   });
 });
+
+describe("OS simplificada do financeiro (04/12/2026)", () => {
+  it("traz só fornecedor, item, faturamento essencial e acertos — sem cliente, projeto, contrato nem assinatura", () => {
+    const m = montarOsDocumento(osCom({ descritivoNf: "Serviço de som", cnae: "9001-9/02" }), ec, { restrito: true, simplificada: true });
+    const secoes = m.blocos.filter((b) => b.t === "secao").map((b) => (b as { titulo: string }).titulo);
+    expect(secoes).toEqual(["Dados do Fornecedor", "Detalhamento da Contratação", "Dados Emissão Faturamento", "Acertos Financeiros"]);
+    const rotulos = m.blocos.filter((b) => b.t === "lv").map((b) => (b as { label: string }).label);
+    expect(rotulos).toEqual(expect.arrayContaining(["Fornecedor", "Perfil (MEI / Simples / etc.)", "Razão Social", "Tomador dos Serviços", "Descritivo Nota Fiscal", "CNAE", "Valor original dos serviços", "Valor devolução Pólobh"]));
+    expect(rotulos).not.toContain("Cliente");
+    expect(rotulos).not.toContain("Forma de Pagamento");
+    expect(valorDe(m.blocos, "Descritivo Nota Fiscal")).toEqual(["Serviço de som"]);
+    expect(valorDe(m.blocos, "Item")).toEqual(["Som do evento"]);
+    expect(m.semAssinaturas).toBe(true);
+    expect(m.tituloDocumento).toBe("OS · Resumo Financeiro");
+  });
+});

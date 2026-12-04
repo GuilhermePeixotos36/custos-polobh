@@ -115,13 +115,12 @@ class Folha {
     this.pagina.drawLine({ start: { x: x1, y }, end: { x: x2, y }, color: cor, thickness: espessura });
   }
 
-  cabecalho(logo: PDFImage | null, id: string) {
+  cabecalho(logo: PDFImage | null, id: string, titulo = "Ordem de Serviço") {
     const alto = 26;
     if (logo) {
       const w = (logo.width / logo.height) * alto;
       this.pagina.drawImage(logo, { x: MARGEM.esq, y: this.y - alto, width: w, height: alto });
     }
-    const titulo = "Ordem de Serviço";
     const tam = 13;
     // Com ID, o título sobe um pouco e o número vai embaixo dele, pequeno e cinza.
     this.texto(titulo, PAGINA.w - MARGEM.dir - this.negrito.widthOfTextAtSize(titulo, tam), this.y - alto + (id ? 13 : 8), { fonte: this.negrito, tam });
@@ -289,7 +288,7 @@ export async function gerarOsPdf(modelo: OsDocumentoModelo, titulo: string): Pro
   doc.setAuthor("Pólobh");
   doc.setCreator("Sistema Pólobh");
   const folha = new Folha(doc, await doc.embedFont(StandardFonts.Helvetica), await doc.embedFont(StandardFonts.HelveticaBold));
-  folha.cabecalho(await buscarLogo(doc), modelo.id);
+  folha.cabecalho(await buscarLogo(doc), modelo.id, modelo.tituloDocumento);
   for (const b of modelo.blocos) {
     if (b.t === "secao") folha.secao(b.titulo);
     else if (b.t === "lv") folha.lv(b.label, b.valor);
@@ -297,7 +296,7 @@ export async function gerarOsPdf(modelo: OsDocumentoModelo, titulo: string): Pro
     else if (b.t === "tabela") folha.tabela(b);
     else folha.destaque(b.titulo, b.texto);
   }
-  folha.assinaturas(modelo.assinaturaFornecedor);
+  if (!modelo.semAssinaturas) folha.assinaturas(modelo.assinaturaFornecedor);
   folha.rodapes(modelo.id);
   return doc.save();
 }

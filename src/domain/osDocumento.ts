@@ -60,6 +60,10 @@ export interface OsDocumentoModelo {
    * é longo e parecido entre versões; o número é o que separa uma da outra.
    */
   id: string;
+  /** Título no topo do PDF (padrão "Ordem de Serviço"). */
+  tituloDocumento?: string;
+  /** Sem o quadro de assinaturas (a OS simplificada é documento interno). */
+  semAssinaturas?: boolean;
 }
 
 const txt = (v: string | number | null | undefined): string => (v === null || v === undefined ? "" : String(v));
@@ -67,7 +71,17 @@ const txt = (v: string | number | null | undefined): string => (v === null || v 
 export function montarOsDocumento(
   os: Os,
   ec: Ec,
-  opts: { restrito?: boolean; empresas?: EmpresaGrupo[] } = {}
+  opts: {
+    restrito?: boolean;
+    empresas?: EmpresaGrupo[];
+    /**
+     * OS SIMPLIFICADA DO FINANCEIRO (04/12/2026): o que o financeiro manda ao diretor
+     * financeiro — fornecedor, o item (pela Descrição Financeiro), os dados de faturamento
+     * essenciais e os acertos financeiros inteiros. Sem cliente, projeto, logística,
+     * cronograma, contrato nem assinaturas.
+     */
+    simplificada?: boolean;
+  } = {}
 ): OsDocumentoModelo {
   // Cliente e dados do evento saem da OS: a foto da emissão, ou — enquanto ela
   // não é emitida — o cadastro de agora (ver `osComDadosAtuais`). Da EC vêm só
@@ -101,6 +115,40 @@ export function montarOsDocumento(
   const blocos: BlocoOs[] = [];
   const lv = (label: string, valor: string | number | null | undefined) => blocos.push({ t: "lv", label, valor: txt(valor) });
   const secao = (titulo: string) => blocos.push({ t: "secao", titulo });
+
+  const id = typeof os.codigo === "number" && os.codigo > 0 ? String(os.codigo).padStart(4, "0") : "";
+
+  if (opts.simplificada) {
+    lv("OS", os.numero);
+    lv("Data de emissão", dataBR(os.criadoEm));
+
+    secao("Dados do Fornecedor");
+    lv("Fornecedor", f.nomeFantasia || f.razaoSocial);
+    lv("Perfil (MEI / Simples / etc.)", f.perfilTributario);
+    lv("Razão Social", f.razaoSocial);
+
+    secao("Detalhamento da Contratação");
+    // O nome do item como o financeiro o conhece: a Descrição Financeiro de cada item da EC.
+    const nomes = consolidadas.map((l) => (l.descricao || l.item || "").trim()).filter(Boolean);
+    lv(nomes.length > 1 ? "Itens" : "Item", nomes.map((n) => (nomes.length > 1 ? `• ${n}` : n)).join("\n"));
+
+    secao("Dados Emissão Faturamento");
+    lv("Tomador dos Serviços", tomador?.rotulo ?? "");
+    lv("Descritivo Nota Fiscal", os.financeiro.descritivoNf);
+    lv("CNAE", os.financeiro.cnae);
+
+    secao("Acertos Financeiros");
+    lv("Valor original dos serviços", brl(acerto.valorOriginal));
+    lv("BV sobre o valor original", bvComPercentual);
+    lv("Valor líquido", brl(acerto.valorLiquido));
+    lv("Valor da NF", brl(acerto.valorNf));
+    lv("Valor do acréscimo", brl(acerto.acrescimo));
+    lv(`Encargos sobre o acréscimo (${acerto.encargosPercentual}%)`, brl(acerto.encargosSobreAcrescimo));
+    lv("Valor devolução Pólobh", brl(acerto.devolucaoPolobh));
+    lv("Observações", os.financeiro.acertoFinanceiro);
+
+    return { blocos, assinaturaFornecedor: f.razaoSocial || "Fornecedor", id, tituloDocumento: "OS · Resumo Financeiro", semAssinaturas: true };
+  }
 
   // Só "OS" (18/11/2026): o número completo já diz o que é.
   lv("OS", os.numero);
@@ -243,6 +291,5 @@ export function montarOsDocumento(
     lv("Observações", os.financeiro.acertoFinanceiro);
   }
 
-  const id = typeof os.codigo === "number" && os.codigo > 0 ? String(os.codigo).padStart(4, "0") : "";
   return { blocos, assinaturaFornecedor: f.razaoSocial || "Fornecedor", id };
 }
