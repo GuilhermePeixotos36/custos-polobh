@@ -9,6 +9,8 @@
  * trabalhando em tarefas diferentes do mesmo projeto nunca se sobrescrevem.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { redistribuirAposProrrogacao } from "@/domain/checklistRedistribuir";
+import { toast } from "@/store/toast";
 import { usePreferencia, umDe, conjuntoOuNulo } from "@/hooks/usePreferencia";
 import {
   DndContext,
@@ -156,6 +158,9 @@ interface Props {
    * ela.
    */
   minhasPendencias?: Pendencia[];
+  /** Data do evento: prorrogar uma tarefa redistribui as seguintes até ela (ver `checklistRedistribuir`). */
+  dataEvento?: string;
+  feriados?: ReadonlySet<string>;
   /** O que abre o topo congelado, acima do resumo — a observação da aba, que vem da tela do projeto. */
   topo?: ReactNode;
 }
@@ -175,6 +180,8 @@ export function ChecklistProjeto({
   pendenciasPorItem = {},
   minhasPendencias = SEM_PENDENCIAS,
   topo,
+  dataEvento = "",
+  feriados,
 }: Props) {
   const hoje = hojeIso();
   const nomeAtual = useAuth((s) => s.usuario?.nome ?? "");
@@ -412,7 +419,49 @@ export function ChecklistProjeto({
     // tenha sido encerrada nesta sessão.
     if (patch.oculto) setEncerradasAgora((ids) => ids.filter((id) => id !== item.id));
     onSalvarItem({ ...item, ...patch });
+    if (patch.dataLimite !== undefined && patch.dataLimite !== item.dataLimite && !encerrado(item)) {
+      proporRedistribuicao(item, patch.dataLimite);
+    }
   };
+
+  /**
+   * PRORROGOU? As seguintes acompanham (04/12/2026). O campo de data dispara a cada dígito do ano,
+   * então a proposta espera a pessoa parar de digitar e compara com a data de ANTES da edição.
+   * Quem decide é a pessoa: "Redistribuir" ou "Só esta tarefa".
+   */
+  const prorrogacao = useRef<{ id: string; original: string; timer?: number } | null>(null);
+  const itensAtuais = useRef(checklist.itens);
+  itensAtuais.current = checklist.itens;
+  function proporRedistribuicao(item: ItemChecklist, nova: string) {
+    const atual = prorrogacao.current;
+    const original = atual && atual.id === item.id ? atual.original : item.dataLimite;
+    if (atual?.timer) window.clearTimeout(atual.timer);
+    const timer = window.setTimeout(async () => {
+      prorrogacao.current = null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nova) || !original) return;
+      const r = redistribuirAposProrrogacao(itensAtuais.current, item.id, original, nova, dataEvento, feriados);
+      if (!r.itens.length) {
+        if (r.dias > 0 && dataEvento && nova >= dataEvento) {
+          toast("A tarefa foi para a data do evento ou depois: as seguintes ficaram como estavam.", "info");
+        }
+        return;
+      }
+      const n = r.itens.length;
+      const ok = await confirmar({
+        titulo: `Redistribuir ${n === 1 ? "a tarefa seguinte" : `as ${n} tarefas seguintes`}?`,
+        mensagem:
+          `“${item.titulo || "Tarefa"}” foi prorrogada em ${r.dias} ${r.dias === 1 ? "dia" : "dias"}. ` +
+          `Para não apertar só a próxima, a prorrogação é dividida proporcionalmente entre ${n === 1 ? "a tarefa seguinte" : `as ${n} tarefas seguintes`} até o evento (${dataBR(dataEvento)}): ` +
+          "as mais próximas andam mais, as perto do evento quase nada, e o evento não muda.",
+        confirmarTexto: "Redistribuir",
+        cancelarTexto: "Só esta tarefa",
+      });
+      if (!ok) return;
+      onSalvarVarios(r.itens);
+      toast(`${n} ${n === 1 ? "tarefa reprogramada" : "tarefas reprogramadas"} até o evento.`, "success");
+    }, 900);
+    prorrogacao.current = { id: item.id, original, timer };
+  }
 
   const mudarStatus = (item: ItemChecklist, status: StatusChecklist) => {
     const depois = definirStatus(item, status, nomeAtual, new Date().toISOString());

@@ -16,6 +16,7 @@ import { AVISO_REVISAO_PARCIAL, revisarDocumento } from "@/lib/correcaoOrtografi
 import { aplicarNoChecklist, camposDoChecklist } from "@/domain/revisaoTexto";
 import {
   gerarChecklist,
+  janelaDoProjeto,
   modeloDaModalidade,
   recalcularPrazos,
   sincronizarComModelo,
@@ -48,6 +49,10 @@ export interface EstadoChecklist {
   aplicarRecalculo: () => Promise<void>;
   sincronizar: () => Promise<void>;
   regenerar: () => Promise<void>;
+  /** Data do evento (ISO) — até onde a prorrogação de uma tarefa é redistribuída. */
+  dataEvento: string;
+  /** Feriados que o motor pula (a redistribuição cai em dia útil). */
+  feriados: ReadonlySet<string>;
 }
 
 /**
@@ -373,5 +378,7 @@ export function useChecklistProjeto(
     aplicarRecalculo,
     sincronizar,
     regenerar,
+    dataEvento: projeto ? janelaDoProjeto(projeto, { modelo, feriados }).evento : "",
+    feriados,
   };
 }
