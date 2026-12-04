@@ -137,7 +137,7 @@ export function ConsumoIaCard() {
           <div className="px-5 pt-4"><CardTitle>Por tipo de uso</CardTitle></div>
           {porFuncao.length ? (
             <Table>
-              <THead><Tr><Th>Tipo</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></Tr></THead>
+              <THead><Th>Tipo</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></THead>
               <tbody>
                 {porFuncao.map((f) => (
                   <Tr key={f.funcao}>
@@ -155,7 +155,7 @@ export function ConsumoIaCard() {
           <div className="px-5 pt-4"><CardTitle>Por pessoa</CardTitle></div>
           {porPessoa.length ? (
             <Table>
-              <THead><Tr><Th>Pessoa</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></Tr></THead>
+              <THead><Th>Pessoa</Th><Th align="right">Chamadas</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th></THead>
               <tbody>
                 {porPessoa.map((p) => (
                   <Tr key={p.usuario}>
@@ -177,7 +177,7 @@ export function ConsumoIaCard() {
           <div className="overflow-x-auto">
             <Table>
               <THead>
-                <Tr><Th>Data e hora</Th><Th>Pessoa</Th><Th>Tipo</Th><Th>Modelo</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th><Th>Resultado</Th></Tr>
+                <Th>Data e hora</Th><Th>Pessoa</Th><Th>Tipo</Th><Th>Modelo</Th><Th align="right">Tokens</Th><Th align="right">Custo</Th><Th>Resultado</Th>
               </THead>
               <tbody>
                 {registros.slice(0, 100).map((r) => (

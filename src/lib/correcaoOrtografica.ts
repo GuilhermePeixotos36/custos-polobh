@@ -104,7 +104,9 @@ async function corrigirTextos(
   for (const item of locais) {
     const atual = lotes.at(-1);
     const tamanho = atual?.reduce((total, entrada) => total + entrada.descricao.length, 0) ?? 0;
-    if (!atual || atual.length >= 30 || tamanho + item.descricao.length > 32_000) lotes.push([item]);
+    // Lotes de até 10 textos (04/12/2026): com 30, a resposta da IA demorava mais que o prazo
+    // e a revisão inteira do lote falhava.
+    if (!atual || atual.length >= 10 || tamanho + item.descricao.length > 12_000) lotes.push([item]);
     else atual.push(item);
   }
   const revisados = new Map<string, string>();
