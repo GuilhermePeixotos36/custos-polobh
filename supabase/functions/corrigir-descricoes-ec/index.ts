@@ -105,6 +105,8 @@ Deno.serve(async (req) => {
       temperature: 0,
       // Gratuito não consome saldo: a reserva só precisa caber o texto revisado.
       max_tokens: Math.min(16000, Math.ceil(conteudo.length / 2) + 2000),
+      // 70 s: a OpenAI revisando um lote inteiro passa dos 25 s com folga (04/12/2026).
+      prazoMs: 70_000,
       json: true,
       aceitar: (texto) => Array.isArray(extrairJson<{ descricoes?: unknown }>(texto)?.descricoes),
     });

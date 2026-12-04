@@ -159,7 +159,9 @@ async function completarOpenAI(p: PedidoIa, resta: number): Promise<RespostaIa |
       method: "POST",
       headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
       body: JSON.stringify(corpo),
-      signal: AbortSignal.timeout(Math.min(25_000, resta)),
+      // A OpenAI é a conta paga e a mais confiável: ela fica com quase todo o prazo (04/12/2026).
+      // Com 25 s, um lote de 30 textos revisados não cabia e a chamada era cortada no meio.
+      signal: AbortSignal.timeout(Math.max(4000, resta - 8000)),
     });
     if (!resp.ok) {
       const detalhe = (await resp.text().catch(() => "")).slice(0, 300);
@@ -253,7 +255,10 @@ export async function completarGratis(apiKey: string, p: PedidoIa): Promise<Resp
     }
     return { ok: true, texto, modelo: m.id, uso: { entrada: uso.entrada + gastoAntes.entrada, saida: uso.saida + gastoAntes.saida } };
   }
-  return { ok: false, status, erro: `Nenhum modelo de IA respondeu (${ultimo}).`, uso: gastoAntes };
+  // O erro diz também o que houve na OpenAI: sem isto o aviso só falava do último gratuito, e
+  // parecia que a conta da OpenAI nem estava sendo usada.
+  const daOpenAI = viaOpenAI && !viaOpenAI.ok ? `${viaOpenAI.erro}; depois ` : "";
+  return { ok: false, status, erro: `Nenhum modelo de IA respondeu (${daOpenAI}${ultimo}).`, uso: gastoAntes };
 }
 
 /** Tira cercas ```json e texto em volta: modelos gratuitos nem sempre devolvem JSON puro. */
